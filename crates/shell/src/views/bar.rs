@@ -568,7 +568,8 @@ fn quiet(f: &mut Flow, st: &State, w: &Widget, style: Style) {
     let (small, size) = if style == Style::Stacked { (9.5, 12.5) } else { (11.0, 13.0) };
     let wide = |s: &str, size: f32| f.sh.measure(s, size, 600, None).0.ceil() + 1.0;
     // The place is that of two digits. Three, such as 100%, reach into the room before them, a little smaller, and move nothing.
-    let more = |x: &Cell| x.1.starts_with("88") && x.0.chars().filter(char::is_ascii_digit).count() == 3;
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).count();
+    let more = |x: &Cell| digits(&x.1) == 2 && digits(&x.0) == 3;
     let w: Vec<f32> = cells.iter().map(|x| if more(x) { wide(&x.1, size) } else { wide(&x.0, size).max(wide(&x.1, size)) }).collect();
     let values = w.iter().sum::<f32>() + 6.0 * (w.len().max(1) - 1) as f32;
     let label = if name.is_empty() { 0.0 } else { wide(&name, small) };
