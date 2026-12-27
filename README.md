@@ -1,219 +1,110 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">smooth-v.orange</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth">The original Smooth</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center">A bar of glass islands in place of the Windows 11 taskbar, that looks and behaves the way you set it.</p>
+<p align="center"><a href="#install">Install</a> · <a href="docs/LEFT-ISLAND.md">Build your own left island</a> · <a href="CHANGELOG.md">What is new</a></p>
 
-> **This is a personal fork of [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors**, changed in December 2026 and
-> under the same licence. It is not supported by them, so please do not report its problems there. What differs from Smooth 0.6.0:
->
-> - Three islands: monitors, weather and music on the left, apps in the middle, tray icons, sound, network and the clock on the right.
->   How round each is, and whether the outer ones stand at the sides of the screen, can be set.
-> - The start button and the Windows key open the Start menu of Windows 11, StartAllBack or Smooth, whichever you choose.
-> - Quick settings are laid out like those of Windows 11, and the volume icon and tray icons have their usual right-click menus.
-> - A performance panel, and a meter for the graphics card on the bar.
-> - It does not look for updates.
->
-> The rest of this page comes from the original. Where it says something else, the list above is right.
+![The bar: widgets on the left, apps with badges, progress and a dot for each window in the middle, network, sound and clock on the right](docs/images/bar.png)
 
-![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
+> A personal fork of **[Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors**, who made the glass, the motion and most of what
+> is described here. Changed since December 2026 and under the same licence. They do not support it, so please do not report its problems there.
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
+It is one native program written in Rust and drawn by the compositor of Windows. No browser engine, no service, no account. Tried on one build of
+Windows 11, 26300, on x64.
 
-> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
-> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
+## The bar
 
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+**Left: yours.** Processor, graphics cards, memory, disks, network, weather, music, clocks of other time zones, text, the first line of any file,
+shortcuts and more. Choose, arrange and adjust them in the settings, or write the [file](docs/LEFT-ISLAND.md) yourself; the bar follows as you save. Timers,
+notifications, screenshots, login codes and the volume appear there too, for as long as they matter. A click on a reading opens the performance panel, with every
+processor core, disk and graphics card.
 
-## What it does
+**Middle: Start and your apps.** The button and the Windows key open the Start menu you choose: that of Windows 11, of
+[StartAllBack](https://www.startallback.com) if it is installed, or Smooth's own with its search. App icons tell you
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+- how many windows are open, one dot for each, up to four;
+- how many notifications have come since you last looked, or the badge the app sets itself;
+- how far a download or a copy has got;
+- that a window wants you: the icon turns amber.
 
-Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
-player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
-to hide these controls.
+Point at an icon for live previews. Drag a preview to put that window somewhere else.
 
-**It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
-light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
-three speeds.
-
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
-
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
-
-**What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
-Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
-
-**A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
-closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
-
-![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
-
-**Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
-of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
-its file is, or uninstalls it.
-
-**Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
-
-**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. The numbers come from what other programs keep on your computer: the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
-
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
-
-![Light theme: weather, home panel and Start](docs/images/light.jpg)
-
-Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
-and no movement when Windows is told to show no animations.
-
-**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
-简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
-or another language is [a small change](CONTRIBUTING.md#languages).
-
-| Keys | |
-|---|---|
-| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
-| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
-| <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
-| <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
-| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
-| <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
-| <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
-| <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
-| drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
-
-Each of these can be handed back to Windows in the settings.
-
-Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
-If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
-
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
-whether each shows all open apps or only those with a window on that screen.
-
-Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
-Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
-
-To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
-You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
-Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
-
-## Your taskbar always comes back
-
-Replacing a part of the system is only acceptable if it can never leave you without one.
-
-- What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- No system file is touched, nothing is injected into other programs, no administrator rights are needed.
-- If all else fails: `smooth --restore`.
-
-## Getting it
-
-There is no download of this version. Build it as described below; the result is one file:
-
-```
-smooth.exe --try        beside the Windows taskbar, no keys taken
-smooth.exe              the real thing
-smooth.exe --install    copies it to your programs, with a shortcut
-```
-
-To build it, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
-
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`, the same folder the original uses; `config.toml` can be edited by hand. They are only deleted if you say so.
-
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
-
-**Updates** are switched off in this version. To get a newer one, build it and run `--install` again.
-
-## What it costs
-
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+**Right: what belongs there.** Tray icons with their own menus, one button for microphone, network and sound, and the clock. The button opens quick settings laid out
+like those of Windows 11, the clock opens the home panel: calendar, notifications, to-do list, timer, music and the last things you copied. A
+right click on the volume gives the menu of Windows.
 
 | | |
 |---|---|
-| Program file | 4.2 MB, nothing beside it |
-| From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
-| Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
-| The guard process | under 1 MB |
+| ![Quick settings](docs/images/quick.png) | ![The performance panel](docs/images/performance.png) |
 
-The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
-time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+## Settings
+
+Every choice comes with a small moving picture of what it does, and applies at once. Right-click the bar and choose *Settings*; drag the window by its upper edge.
+
+![The settings, with pictures of each theme and background](docs/images/settings.png)
+
+- **Islands:** how round each one is, shadow, outline, tint, the space between them and to the edge of the screen.
+- **Bar:** bottom or top, islands together or at the sides, when it hides, what each screen shows. Maximised windows stop above the islands or fill the screen behind them.
+  Between the islands there is nothing: clicks go to what is behind.
+- **Left island:** the widgets.
+
+| | |
+|---|---|
+| ![Roundness, shadow and outline of the islands](docs/images/islands.png) | ![The widgets of the left island](docs/images/left-island.png) |
+
+With calm motion, or animations switched off in Windows, the pictures stand still.
+
+## Keys
+
+| | |
+|---|---|
+| <kbd>Win</kbd> | the Start menu you chose |
+| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | notifications |
+| <kbd>Win</kbd>+<kbd>V</kbd> | what you copied, with pictures and a search |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | live windows; type to filter |
+
+Each can be handed back to Windows under *Settings → Shortcuts*.
+
+## Install
+
+There is no download. Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then:
+
+```
+cargo build --release
+target\release\smooth.exe --try         beside the Windows taskbar, nothing hidden, no keys taken
+target\release\smooth.exe --install     copies it to your programs, with a shortcut
+```
+
+*Settings → General → Start with Windows* starts it when you sign in. To update, build and run `--install` again: this version never looks for updates.
+To remove it, use *Installed apps* in Windows.
+
+Settings are in `%LOCALAPPDATA%\Smooth`, the same folder the original Smooth uses. The two can take turns, but only one runs at a time.
+
+## Your taskbar comes back
+
+What the taskbar was like is written down before it is hidden. A second, tiny process waits for the first: when that quits, crashes or is killed, the taskbar returns.
+Nothing is injected into other programs and no system file is changed. If all else fails, run `smooth --restore`.
 
 ## Privacy
 
-There is no telemetry and no account. Everything that talks to the network does so only once you switch it on:
+No telemetry, no account. Only what you switch on goes online: weather (your town's coordinates to [Open-Meteo](https://open-meteo.com)), calendars at the
+addresses you add, your public GitHub contributions, and AI limits from `https://` addresses you add. What you copied, notes and screen time stay in a
+folder on your computer. Choosing StartAllBack changes one of its settings, and choosing another Start menu puts it back.
 
-| | |
-|---|---|
-| Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
-| GitHub activity | your public contributions page, once you enter a user name |
-| Calendars | the `.ics` addresses you add |
-| AI plan limits | the `https://` addresses you add, if any |
+## Good to know
 
-Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private. AI plan limits come from files the Claude app and Codex keep on
-your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
-signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
-is only read while the home panel, the pill or login codes need it.
-
-## Limits from anywhere
-
-*Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
-can put a limit on the bar:
-
-```json
-{
-  "name": "Budget",
-  "windows": [{ "label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200 }]
-}
-```
-
-`used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
-may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
-
-## Known limits
-
-- Virtual desktops and Win+Tab stay with Windows.
-- Night light and casting have no public interface, so those tiles open the page Windows has for them.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
-  Alt+Tab behave as usual there.
-- Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
-  battery, laptop brightness, joining a Wi-Fi network.
-- Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
+- A badge an app put on its taskbar button before this program started shows only once the app sets it again.
+- Thumbnail buttons and jump lists of the Windows taskbar are not there.
+- While a program that runs as administrator is in front, Windows keeps its keys to itself.
+- Texts added in this fork are in English only; the rest speaks 16 languages.
+- `left-island.json` and `config.toml` can be edited by hand. A mistake costs one value, not the file.
 
 ## The code
 
-| | |
-|---|---|
-| [`crates/motion`](crates/motion) | springs that can be interrupted at any moment |
-| [`crates/shapes`](crates/shapes) | colours, palettes from a wallpaper, rectangles |
-| [`crates/compose`](crates/compose) | glass, shadows, text and springs on the Windows compositor |
-| [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
-| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
-| [`crates/shell`](crates/shell) | the program |
-
-[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
-The film and the banner above are code too: see [`film`](film).
+[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why, [CONTRIBUTING.md](CONTRIBUTING.md) how to build and check a change.
 
 ## Licence
 
-The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
-
-Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+Free software under the [GNU GPL, version 3](LICENSE), like the original. The crates `motion`, `shapes` and `compose` can also be used under MIT or Apache 2.0. Weather
+data by Open-Meteo, CC BY 4.0. An independent project, not connected with Microsoft.

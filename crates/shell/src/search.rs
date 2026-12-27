@@ -229,6 +229,7 @@ mod tests {
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
         "Start menu",
+        "Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, app icons, the pill or login codes need them.",
         "A widget was left out",
         "There is a mistake in the file of the left island",
         "active",
