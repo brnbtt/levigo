@@ -890,6 +890,14 @@ impl App {
         }
         if self.st.active != h {
             self.screen_time();
+            // Whatever has come until now was seen, in the app that is left as in the one that comes.
+            let now = util::now();
+            for w in [self.st.active, h] {
+                if let Some(id) = self.st.owner.get(&w).cloned() {
+                    self.st.balloons.retain(|b| b.0 != id);
+                    self.st.seen.insert(id, now);
+                }
+            }
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
@@ -1426,6 +1434,8 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.overlays.retain(|h, _| owner.contains_key(h));
+        st.progress.retain(|h, _| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1821,6 +1831,10 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Badges(v) => {
+                self.st.badges = v.into_iter().collect();
+                self.dirty |= topic::APPS;
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
@@ -1946,11 +1960,32 @@ impl App {
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
+            tray::Event::Task(s) => {
+                use os::tasklist::Signal;
+                match s {
+                    Signal::Overlay(h, Some(p)) => drop(self.st.overlays.insert(h, Bitmap::new(p.w, p.h, p.bgra.clone()))),
+                    Signal::Overlay(h, None) => drop(self.st.overlays.remove(&h)),
+                    Signal::Progress(h, v) => {
+                        let p = self.st.progress.entry(h).or_default();
+                        // A percent at a time is all there is to see. Saying how far also means that something is going on.
+                        let v = (v * 100.0).round() / 100.0;
+                        let on = if p.1 == os::tasklist::State::None { os::tasklist::State::Normal } else { p.1 };
+                        if std::mem::replace(p, (v, on)) == (v, on) {
+                            return;
+                        }
+                    }
+                    Signal::State(h, os::tasklist::State::None) => drop(self.st.progress.remove(&h)),
+                    Signal::State(h, s) => self.st.progress.entry(h).or_default().1 = s,
+                }
+                self.dirty |= topic::APPS;
+            }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
+                    self.st.balloons.push((id.clone(), util::now()));
+                    self.dirty |= topic::APPS;
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
             }

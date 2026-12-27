@@ -38,6 +38,10 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
+    /// What an app icon shows when something waits in the app.
+    Badges { Count, Dot, Off }
+);
+choice!(
     /// Where an AI account is shown.
     Seat { Bar, Panel, Hidden }
 );
@@ -327,6 +331,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// Marks on the icons of apps.
+    pub badges: Badges,
     pub codes: bool,
     pub seconds: u32,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
@@ -445,7 +451,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, badges: Badges::Count, codes: true, seconds: 6, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -539,7 +545,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.badges != Badges::Off || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.

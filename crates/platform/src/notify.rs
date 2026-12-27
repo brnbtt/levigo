@@ -1,6 +1,7 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
+use smooth_core::badge::{self, Badge};
 use smooth_core::looks::Looks;
 use smooth_core::toast::{face, lines, link, Face};
 use std::collections::HashSet;
@@ -30,6 +31,8 @@ pub struct Note {
 pub enum Event {
     /// Windows does not let us read them.
     Denied,
+    /// The marks packaged apps want on their icons, by app.
+    Badges(Vec<(String, Badge)>),
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
@@ -81,6 +84,12 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         });
     }
     Some(out)
+}
+/// The badges of packaged apps. They are in the same list, and nobody else may ask for those of others.
+fn badges() -> Option<Vec<(String, Badge)>> {
+    const ALL: &CStr = c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'badge' ORDER BY h.PrimaryId";
+    let rows = Db::open(&database()?)?.rows(ALL, 0)?;
+    Some(rows.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).filter_map(|[app, xml]| Some((app, badge::parse(&xml)?))).collect())
 }
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
@@ -137,6 +146,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // Still to be done, if the look right after it fails.
         let (mut cleared, mut forced) = (false, false);
         let mut looks = Looks::default();
+        let mut marks = vec![];
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
@@ -159,6 +169,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // Before the look: what is written during it counts for the next one.
             if !looks.due(stamp()) {
                 continue;
+            }
+            if let Some(now) = badges().filter(|b| *b != marks) {
+                marks.clone_from(&now);
+                post(Event::Badges(now));
             }
             if !allowed(l.GetAccessStatus()) {
                 looks.again();

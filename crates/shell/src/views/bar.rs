@@ -561,32 +561,60 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            // With several windows it says how many.
+            s.tip = Some(if t.windows.len() > 1 { format!("{name} · {}", plural(t.windows.len() as u64, "window", "windows")) } else { name.clone() });
+            let mark = st.mark(t);
+            s.detail = match &mark {
+                Some(Mark::Count(n)) => plural(*n as u64, "notification", "notifications"),
+                Some(_) => tr("Wants your attention").into(),
+                None => String::new(),
+            };
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+            if alert {
+                ui.p.fill(r.center(38.0, 38.0), 11.0, c.warn.alpha(0.26));
+            }
+            let draw = Drawn::App(ui.st.icon(key), name, mark);
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon.inset(-ROOM, -ROOM), draw, magnify: true });
+            let col = if alert {
+                c.warn
+            } else if on {
+                c.accent
+            } else {
+                c.dim
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
+            if let Some((v, state)) = st.progress(t) {
+                use smooth_platform::tasklist::State;
+                let q = rect(r.cx() - 13.0, r.bottom() - 6.5, 26.0, 4.0);
+                let (v, col) = match state {
+                    State::Error => (v.max(0.1), c.bad),
+                    State::Paused => (v, c.warn),
+                    // Without an end in sight it is only there.
+                    State::Busy => (1.0, c.accent.alpha(0.5)),
+                    _ => (v, c.good),
                 };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.p.fill(q, 2.0, c.track);
+                ui.p.fill(rect(q.x, q.y, (q.w * v).max(4.0), q.h), 2.0, col);
+                return;
+            }
+            // One for each window. In the app in front the first is long.
+            let n = smooth_core::badge::dots(t.windows.len());
+            let (small, gap) = (4.0, 3.0);
+            let long = if !on {
+                small
+            } else if n > 1 {
+                10.0
+            } else {
+                16.0
+            };
+            let all = long + (n.max(1) - 1) as f32 * (small + gap);
+            let mut x = r.cx() - all / 2.0;
+            for i in 0..n {
+                let w = if i == 0 { long } else { small };
+                ui.out.sprites.push(Sprite { key: format!("dot:{i}:{}", t.id), r: rect(x, r.bottom() - 6.5, w, small), draw: Drawn::Dot(col), magnify: false });
+                x += w + gap;
             }
         });
     }

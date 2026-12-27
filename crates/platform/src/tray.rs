@@ -68,6 +68,8 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
 pub enum Event {
     Icons(Vec<Icon>),
     /// An old-style balloon: icon owner, title, text.
+    /// About the button of a program, see `tasklist`.
+    Task(crate::tasklist::Signal),
     Balloon {
         hwnd: isize,
         title: String,
@@ -262,6 +264,8 @@ struct Host {
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+// The window that hears what programs say about their buttons.
+thread_local!(static LISTENER: std::cell::Cell<isize> = const { std::cell::Cell::new(0) });
 
 fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
@@ -395,8 +399,11 @@ unsafe fn lend_tasks(h: HWND) -> isize {
     unsafe {
         let bar = explorer();
         let real = bar.map(|e| GetPropW(e, NAME)).unwrap_or_default();
-        if real != GetPropW(h, NAME) {
-            let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
+        crate::tasklist::pass_on_to(HWND(real.0));
+        let ours = LISTENER.get();
+        let named = if real.is_invalid() || ours == 0 { real } else { HANDLE(ours as _) };
+        if named != GetPropW(h, NAME) {
+            let _ = if named.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(named)) };
         }
         bar.map_or(0, id)
     }
@@ -492,12 +499,15 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
+        let tell = post.clone();
         HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        let heard: Post<crate::tasklist::Signal> = std::sync::Arc::new(move |s| tell(Event::Task(s)));
+        LISTENER.set(crate::tasklist::start(h, heard).map_or(0, id));
         let bar = lend_tasks(h);
         HOST.with_borrow_mut(|host| {
             if let Some(host) = host {

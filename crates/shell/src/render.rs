@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
+use smooth_core::badge::Badge;
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Config, Island, Part, Round};
 use smooth_core::date::Date;
@@ -87,6 +88,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // Everything an app icon can say.
+        "bar-marks" => {
+            let ids: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
+            for (i, t) in st.tasks.iter_mut().enumerate() {
+                t.windows = (0..[1, 3, 2, 1, 5, 1, 1, 1][i % 8]).map(|n| 900 + i as isize * 10 + n).collect();
+                st.owner.extend(t.windows.iter().map(|w| (*w, t.id.clone())));
+            }
+            (st.active, st.attention) = (910, [930].into());
+            st.badges = [(ids[1].clone(), Badge::Count(3)), (ids[2].clone(), Badge::Count(128)), (ids[4].clone(), Badge::Dot)].into();
+            st.progress.insert(950, (0.4, os::tasklist::State::Normal));
+            st.progress.insert(960, (0.7, os::tasklist::State::Error));
+            if let Some(p) = crate::icons::load(&ids[0], None) {
+                st.overlays.insert(920, Bitmap::new(p.w, p.h, p.bgra));
+            }
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

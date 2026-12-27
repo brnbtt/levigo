@@ -1,7 +1,8 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
+use smooth_core::badge::Badge;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{AppsOn, Config, Island, Part, StartMenu};
+use smooth_core::config::{AppsOn, Badges, Config, Island, Part, StartMenu};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -350,6 +351,24 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// What stands in the corner of an app icon.
+#[derive(Clone)]
+pub enum Mark {
+    Picture(Rc<Bitmap>),
+    Count(u32),
+    Dot,
+}
+impl PartialEq for Mark {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Mark::Picture(a), Mark::Picture(b)) => Rc::ptr_eq(a, b),
+            (Mark::Count(a), Mark::Count(b)) => a == b,
+            (Mark::Dot, Mark::Dot) => true,
+            _ => false,
+        }
+    }
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -381,6 +400,16 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// What programs put on their button: a small picture, and how far something has got. By window.
+    pub overlays: HashMap<isize, Rc<Bitmap>>,
+    pub progress: HashMap<isize, (f32, os::tasklist::State)>,
+    /// The badges of packaged apps.
+    pub badges: HashMap<String, Badge>,
+    /// When each app was last in front, and when this program started. What came later is news.
+    pub seen: HashMap<String, i64>,
+    pub since: i64,
+    /// Balloons, which are in no list of Windows: whose, and when.
+    pub balloons: Vec<(String, i64)>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -480,6 +509,12 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            overlays: Default::default(),
+            progress: Default::default(),
+            badges: Default::default(),
+            seen: Default::default(),
+            since: os::util::now(),
+            balloons: vec![],
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -648,6 +683,34 @@ impl State {
             Pill::Idle
         }
     }
+    /// The mark on the icon of an app: the picture it has chosen itself, the badge it gave to Windows, or how many notifications
+    /// have come since it was last in front.
+    pub fn mark(&self, t: &Task) -> Option<Mark> {
+        let style = self.cfg.alerts.badges;
+        if style == Badges::Off {
+            return None;
+        }
+        if let Some(b) = t.windows.iter().find_map(|w| self.overlays.get(w)) {
+            return Some(Mark::Picture(b.clone()));
+        }
+        let news = || {
+            if self.owner.get(&self.active) == Some(&t.id) || self.cfg.alerts.muted.contains(&t.id) {
+                return 0;
+            }
+            let since = self.seen.get(&t.id).map_or(self.since, |s| (*s).max(self.since));
+            let notes = self.notes.iter().filter(|n| n.at > since && !self.cfg.alerts.muted.contains(&n.aumid) && self.sender(n) == t.id).count();
+            (notes + self.balloons.iter().filter(|b| b.1 > since && b.0 == t.id).count()) as u32
+        };
+        let badge = self.badges.get(&t.id).copied().or_else(|| Some(news()).filter(|n| *n > 0).map(Badge::Count)).or_else(|| self.alert(t).then_some(Badge::Dot))?;
+        Some(match badge {
+            Badge::Count(n) if style == Badges::Count => Mark::Count(n),
+            _ => Mark::Dot,
+        })
+    }
+    /// How far the app has got with something, if it says so.
+    pub fn progress(&self, t: &Task) -> Option<(f32, os::tasklist::State)> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).find(|p| p.1 != os::tasklist::State::None).copied()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w))
@@ -718,6 +781,39 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
+    }
+    #[test]
+    fn an_icon_shows_what_came_since_its_app_was_in_front() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.since = 100;
+        st.owner = [(1, "chat".into()), (2, "other".into())].into();
+        let t = Task { id: "chat".into(), windows: vec![1], pinned: false };
+        let note = |id, at| os::notify::Note { id, app: "Chat".into(), aumid: "chat".into(), title: String::new(), body: String::new(), at, face: None, link: None };
+        let count = |st: &State| match st.mark(&t) {
+            Some(Mark::Count(n)) => n as i32,
+            Some(_) => -1,
+            None => 0,
+        };
+        st.notes = vec![note(1, 90), note(2, 110), note(3, 120)];
+        assert_eq!(count(&st), 2, "what was there before the start is old");
+        st.balloons.push(("chat".into(), 130));
+        assert_eq!(count(&st), 3);
+        st.seen.insert("chat".into(), 115);
+        assert_eq!(count(&st), 2);
+        st.active = 1;
+        assert_eq!(count(&st), 0, "the user is looking at it");
+        st.active = 2;
+        st.cfg.alerts.muted = vec!["chat".into()];
+        assert_eq!(count(&st), 0);
+        st.badges.insert("chat".into(), Badge::Count(7));
+        assert_eq!(count(&st), 7, "its own badge counts for more");
+        st.cfg.alerts.badges = Badges::Dot;
+        assert_eq!(count(&st), -1);
+        st.cfg.alerts.badges = Badges::Off;
+        assert_eq!(count(&st), 0);
+        // Asking for attention without a number.
+        (st.cfg.alerts.badges, st.badges, st.attention) = (Badges::Count, Default::default(), [1].into());
+        assert_eq!(count(&st), -1);
     }
     #[test]
     fn a_holiday_lasts_all_day() {

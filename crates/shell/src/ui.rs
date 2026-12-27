@@ -139,9 +139,8 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
-    Icon(Rc<Bitmap>, f32),
-    /// Name to take a letter from while there is no icon.
-    Letter(String),
+    /// The icon of an app, or its name for a letter until there is one, with a mark in the corner. It has `ROOM` around it.
+    App(Option<Rc<Bitmap>>, String, Option<Mark>),
     Dot(Color),
     /// The arrow to the tray icons, which turns over while they are open.
     Arrow(char, Color),
@@ -151,8 +150,7 @@ pub enum Drawn {
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
-            (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
-            (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::App(a, n, x), Drawn::App(b, m, y)) => n == m && x == y && a.as_ref().map(Rc::as_ptr) == b.as_ref().map(Rc::as_ptr),
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             (Drawn::Arrow(a, x), Drawn::Arrow(b, y)) => a == b && x == y,
@@ -160,6 +158,9 @@ impl PartialEq for Drawn {
         }
     }
 }
+
+/// What a mark takes beside the icon it is on.
+pub const ROOM: f32 = 6.0;
 
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
@@ -408,10 +409,45 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// What stands in the corner of an icon: a number or a dot above, the app's own picture below, as on the taskbar.
+pub fn mark(p: &Painter, c: &Palette, m: &Mark, i: Rect) {
+    // Set off from whatever is on the icon.
+    let edge = if c.dark { smooth_core::color::rgb(0x17171c) } else { Color::WHITE };
+    let red = smooth_core::color::rgb(0xe5383b);
+    match m {
+        Mark::Picture(b) => {
+            let s = (i.h * 0.62).round();
+            p.image_fit(b, rect(i.right() - s + 4.0, i.bottom() - s + 3.0, s, s), 1.0);
+        }
+        Mark::Count(n) => {
+            let t = smooth_core::badge::short(*n);
+            let h = 14.0;
+            let w = (p.measure(&t, 10.0, 700) + 7.0).max(h);
+            let q = rect(i.right() - w + 5.0, i.y - 4.0, w, h);
+            p.fill(q.inset(-1.5, -1.5), h / 2.0 + 1.5, edge);
+            p.fill(q, h / 2.0, red);
+            p.text(&t, q, Ui::style(10.0, 700, Color::WHITE, Align::Center));
+        }
+        Mark::Dot => {
+            let (x, y) = (i.right() - 1.5, i.y + 2.0);
+            p.circle(x, y, 6.0, edge);
+            p.circle(x, y, 4.5, red);
+        }
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::App(b, n, m) => {
+            let i = r.inset(ROOM, ROOM);
+            match b {
+                Some(b) => p.image_fit(b, i, 1.0),
+                None => letter(p, c, n, i),
+            }
+            if let Some(m) = m {
+                mark(p, c, m, i);
+            }
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Arrow(glyph, col) => p.icon(*glyph, r, 11.0, *col),
         // Four panes, lit from the upper left, as on the taskbar of Windows 11.

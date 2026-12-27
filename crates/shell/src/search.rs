@@ -229,6 +229,11 @@ mod tests {
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
         "Start menu",
+        "On app icons",
+        "How many wait there, also badges and progress of the apps themselves",
+        "Number",
+        "Dot",
+        "Wants your attention",
         "Changes the plan to Balanced",
         "Graphics card",
         "Islands at the sides",
