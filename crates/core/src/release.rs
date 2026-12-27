@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Where releases come from.
+/// Where releases come from. Those of the original Smooth are refused, whatever their number.
 pub const REPO: &str = "brnbtt/smooth-v.orange";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
@@ -13,7 +13,9 @@ pub const LARGEST: u64 = 64 << 20;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    /// `2026.12.1`, also with a `v` in front: year, month, and which one of that month. The original counts 0.6, 0.7 and so on, so the
+    /// two cannot be taken for each other, and any of these is newer than what this version was called at first, 0.6.0.
+    /// A beta has more after that and is not for everybody, so it is none.
     pub fn parse(s: &str) -> Option<Version> {
         let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next()??);
@@ -41,9 +43,8 @@ pub enum Note {
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,
-    /// Where the program can be fetched, and the same for somebody who has signed in.
+    /// Where the program can be fetched.
     pub url: String,
-    pub api: String,
     pub size: u64,
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
@@ -63,14 +64,11 @@ pub fn read(json: &str) -> Option<Release> {
         version: Version::parse(&text(&v, "tag_name"))?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
-        api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -112,6 +110,25 @@ fn plain(s: &str) -> String {
     }
     out += rest;
     out.replace("**", "").replace('`', "").trim().chars().take(400).collect()
+}
+
+/// Whether these bytes are a program this computer can run: a whole one, for 64-bit Windows. Windows itself would say so too, but in a window that
+/// waits for a click.
+pub fn program(b: &[u8]) -> bool {
+    let at = |o: usize, n: usize| b.get(o..o + n).map(|b| b.iter().rev().fold(0usize, |v, x| v << 8 | *x as usize));
+    let check = || {
+        let pe = at(0x3c, 4)?;
+        let (sections, header, traits) = (at(pe + 6, 2)?, at(pe + 20, 2)?, at(pe + 22, 2)?);
+        let good = b.starts_with(b"MZ") && b.get(pe..pe + 4)? == b"PE\0\0" && at(pe + 4, 2)? == 0x8664 && at(pe + 24, 2)? == 0x20b;
+        // Something to run, and not a library.
+        let runs = traits & 0x0002 != 0 && traits & 0x2000 == 0;
+        let whole = (0..sections).all(|i| {
+            let s = pe + 24 + header + i * 40;
+            at(s + 16, 4).zip(at(s + 20, 4)).is_some_and(|(size, from)| from + size <= b.len())
+        });
+        Some(good && runs && sections > 0 && whole)
+    };
+    check().unwrap_or(false)
 }
 
 /// Kept in `update.json`.
@@ -159,7 +176,6 @@ mod tests {
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/brnbtt/smooth-v.orange/releases/assets/1",
                 "browser_download_url": "https://github.com/brnbtt/smooth-v.orange/releases/download/v0.3.0/smooth.exe",
             }],
         });
@@ -195,6 +211,40 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/brnbtt/smooth-v.orange-shell/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/brnbtt/smooth-v.orange/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
+    }
+    #[test]
+    fn the_original_is_refused() {
+        let of = |repo: &str| {
+            answer(|v| {
+                v["tag_name"] = "v9999.1.1".into();
+                v["html_url"] = format!("https://github.com/{repo}/releases/tag/v9999.1.1").into();
+                v["assets"][0]["browser_download_url"] = format!("https://github.com/{repo}/releases/download/v9999.1.1/smooth.exe").into();
+            })
+        };
+        assert_eq!(of("fursonek/smooth"), None);
+        assert!(of(REPO).is_some());
+    }
+    #[test]
+    fn numbers_of_this_version_are_above_those_of_the_original() {
+        let v = |s| Version::parse(s).unwrap();
+        assert!(v("2026.12.1") > v("0.6.0") && v("2026.12.2") > v("2026.12.1") && v("2027.1.1") > v("2026.12.10"));
+        assert!(Version::own() > v("0.6.0"));
+    }
+    #[test]
+    fn knows_a_program() {
+        let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        assert!(program(&own));
+        assert!(!program(&own[..own.len() / 2]), "half a download");
+        for (at, to) in [(0, b'X'), (0x3c, 0xff)] {
+            let mut b = own.clone();
+            b[at] = to;
+            assert!(!program(&b));
+        }
+        let mut other = own.clone();
+        let pe = u32::from_le_bytes(own[0x3c..0x40].try_into().unwrap()) as usize;
+        other[pe + 4..pe + 6].copy_from_slice(&[0x64, 0xaa]);
+        assert!(!program(&other), "for ARM");
+        assert!(![&b""[..], b"MZ", b"not a program", &[0; 64], &[0xff; 4096]].iter().any(|b| program(b)));
     }
     #[test]
     fn told_once() {

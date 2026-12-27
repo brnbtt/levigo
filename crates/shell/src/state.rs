@@ -280,6 +280,7 @@ pub enum Act {
     Autostart(bool),
     Claude(Claude),
     Update,
+    LookForUpdate,
     ColorPicker,
     Quit,
     RestartExplorer,

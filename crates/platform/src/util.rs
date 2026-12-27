@@ -307,6 +307,18 @@ pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Start something without a word from Windows if it cannot be started: its message about a broken program would wait for a click.
+pub fn quietly<T>(f: impl FnOnce() -> T) -> T {
+    use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, THREAD_ERROR_MODE};
+    let mut was = THREAD_ERROR_MODE(0);
+    let set = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX, Some(&mut was)) }.is_ok();
+    let out = f();
+    if set {
+        let _ = unsafe { SetThreadErrorMode(was, None) };
+    }
+    out
+}
+
 /// Hear when a file was written, without looking again and again: Windows says when something in its folder has.
 pub fn watch_file(path: PathBuf, post: crate::Post<()>) {
     use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};

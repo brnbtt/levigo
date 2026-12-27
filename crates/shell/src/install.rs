@@ -32,7 +32,7 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 }
 
 /// Texts are shared with the original, and translated with its name in them.
-fn named(text: &str) -> String {
+pub fn named(text: &str) -> String {
     text.replace(APP, NAME)
 }
 
