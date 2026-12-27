@@ -55,10 +55,12 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // At sign-in every moment counts, so this comes before everything that takes one.
+    let held = first.is_empty() && early();
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", held),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -87,9 +89,21 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+/// The copy that takes the place of the taskbar sees to that at once. Whether this is the only copy, which it stays from here on.
+fn early() -> bool {
+    if std::env::var_os("SMOOTH_TEST").is_some() || !guard::alone() {
+        return false;
+    }
+    if smooth_core::config::Config::load(&app::file("config.toml")).general.replace_taskbar {
+        guard::start();
+        signin::begin();
+    }
+    true
+}
+
+fn run(trial: bool, held: bool) {
     let since = Instant::now();
-    while !guard::alone() {
+    while !held && !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
         match win::call(win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
@@ -100,15 +114,9 @@ fn run(trial: bool) {
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
-    if !trial {
-        let replaces = smooth_core::config::Config::load(&app::file("config.toml")).general.replace_taskbar;
-        if replaces && var("SMOOTH_TEST").is_none() {
-            signin::begin();
-        }
+    if !trial && !signin::begun() {
         // A copy that did not end properly may have left the taskbar hidden.
-        if !signin::ahead() {
-            taskbar::give_back(PATIENCE);
-        }
+        taskbar::give_back(PATIENCE);
         guard::start();
     }
     let before = std::panic::take_hook();

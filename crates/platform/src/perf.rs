@@ -253,15 +253,21 @@ fn graphics(all: &[(LUID, Gpu)], counted: &Counted) -> Vec<Gpu> {
 pub struct GpuMeter {
     gpus: Vec<(LUID, Gpu)>,
     counters: Option<Counters>,
+    opened: Instant,
 }
 impl Default for GpuMeter {
     fn default() -> Self {
-        GpuMeter { gpus: adapters(), counters: Counters::open(false) }
+        GpuMeter { gpus: adapters(), counters: Counters::open(false), opened: Instant::now() }
     }
 }
 impl GpuMeter {
-    pub fn sample(&self) -> Vec<Gpu> {
-        graphics(&self.gpus, &self.counters.as_ref().map(Counters::read).unwrap_or_default())
+    pub fn sample(&mut self) -> Vec<Gpu> {
+        let v = graphics(&self.gpus, &self.counters.as_ref().map(Counters::read).unwrap_or_default());
+        // Right after signing in Windows does not know the cards yet, or not what they do, and what was opened then never learns of it.
+        if v.iter().all(|g| g.load.is_none()) && self.opened.elapsed().as_secs() >= 4 {
+            *self = GpuMeter::default();
+        }
+        v
     }
 }
 

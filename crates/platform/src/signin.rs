@@ -49,6 +49,11 @@ pub fn as_it_was(state: u32) {
     }
 }
 
+static BEGUN: AtomicBool = AtomicBool::new(false);
+/// Whether this has been seen to already.
+pub fn begun() -> bool {
+    BEGUN.load(SeqCst)
+}
 /// Whether Explorer has not made its taskbar yet. Nobody may ask it for anything until then: some requests would start a second one.
 pub fn ahead() -> bool {
     AHEAD.load(SeqCst)
@@ -109,8 +114,31 @@ fn in_view(h: HWND) -> bool {
     }
 }
 
+/// Is this colour what is left of glass with nothing behind it? `tint` lies over black then.
+fn blind(seen: (u8, u8, u8), tint: smooth_core::color::Color) -> bool {
+    let near = |s: u8, t: f32| (s as f32 - t * tint.a * 255.0).abs() <= 3.0;
+    near(seen.0, tint.r) && near(seen.1, tint.g) && near(seen.2, tint.b)
+}
+/// Windows made before there is a desktop never get to see what is behind them, whatever is done to them later. Looks at some places on
+/// the screen where there is nothing but glass.
+pub fn no_view(places: &[(i32, i32)], tint: (smooth_core::color::Color, smooth_core::color::Color)) -> bool {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let dc = GetDC(None);
+        let dark = |p: &(i32, i32)| {
+            let c = GetPixel(dc, p.0, p.1).0;
+            let seen = (c as u8, (c >> 8) as u8, (c >> 16) as u8);
+            // Somewhere between the two colours it goes from top to bottom.
+            c != u32::MAX && (0..=4).any(|i| blind(seen, tint.0.mix(tint.1, i as f32 / 4.0)))
+        };
+        let all = !places.is_empty() && places.iter().all(dark);
+        ReleaseDC(None, dc);
+        all
+    }
+}
 /// Called first of all. When Explorer has no taskbar yet, it will start with one that is out of sight.
 pub fn begin() {
+    BEGUN.store(true, SeqCst);
     let at = local_now();
     let date = smooth_core::date::Date::of(at).key();
     let first = crate::taskbar::explorer_bars();
@@ -125,6 +153,8 @@ pub fn begin() {
         if let (Some(e), Some(o)) = (born_of(*h), born(unsafe { GetCurrentProcess() })) {
             log(&format!("Explorer had started {} ms earlier; its taskbar was {}", o.saturating_sub(e) / 10_000, if in_view(*h) { "in view" } else { "hidden" }));
         }
+        // Too late to begin out of sight, but not to go there at once.
+        crate::taskbar::hide();
         return;
     }
     AHEAD.store(true, SeqCst);
@@ -252,6 +282,15 @@ mod tests {
         for odd in [&b[..11], &b[..20], &[]] {
             assert_eq!(hiding(odd, true), None);
         }
+    }
+    #[test]
+    fn knows_glass_with_nothing_behind_it() {
+        use smooth_core::color::{rgb, Color};
+        let t = rgb(0x1c1a17).alpha(0.55);
+        assert!(blind((15, 14, 13), t));
+        assert!(!blind((49, 39, 44), t) && !blind((28, 26, 23), t));
+        // Whatever is white behind it shows.
+        assert!(!blind((130, 129, 127), Color { a: 0.55, ..t }));
     }
     #[test]
     fn the_task_survives_odd_names() {

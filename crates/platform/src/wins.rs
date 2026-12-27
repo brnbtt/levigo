@@ -427,6 +427,10 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Does this belong to a program that takes screenshots? Its veil lies over the whole screen, but nothing is in full screen.
+pub fn captures(h: isize) -> bool {
+    h != 0 && process_path(pid(hwnd(h))).is_some_and(|p| smooth_core::stash::is_shot(&p, None))
+}
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -440,7 +444,8 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
-        if overlay_style(ex) {
+        // Nor is a tool window a program: games and videos have none.
+        if overlay_style(ex) || ex.contains(WS_EX_TOOLWINDOW) {
             return None;
         }
         let mut r = RECT::default();
@@ -451,7 +456,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        (is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor) && !captures(h)).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?

@@ -46,6 +46,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// Can the glass be seen through?
+    Glass,
     /// This program was there before Explorer. Has it come?
     Explorer,
     Tip,
@@ -170,6 +172,8 @@ pub struct App {
     frames: os::frames::Frames,
     frame: bool,
     /// With `SMOOTH_FRAMES` set: when each of them was painted, and for how long.
+    /// How often in a row the glass was found dark.
+    blind: u8,
     timing: Option<Vec<(Instant, Duration)>>,
     pub shown: Shown,
     pub dirty: u32,
@@ -301,6 +305,7 @@ impl App {
             screens: vec![],
             frames: os::frames::Frames::new(link_frames),
             frame: false,
+            blind: 0,
             timing: std::env::var_os("SMOOTH_FRAMES").map(|_| vec![]),
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -661,9 +666,13 @@ impl App {
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
+                // Windows made before there was a desktop never see what is behind them, so they are made again.
+                self.start_over();
                 self.take_over();
-                self.wallpaper();
+                self.blind = 0;
+                self.after(Tick::Glass, 3000);
             }
+            Tick::Glass => self.look_through(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -826,9 +835,15 @@ impl App {
                 }
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                self.after(Tick::Display, 400);
+                self.blind = 0;
+                self.later(Tick::Glass, 6000);
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
+                self.blind = 0;
+                self.later(Tick::Glass, 6000);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
@@ -857,6 +872,8 @@ impl App {
                 }
                 self.reserve();
                 self.after(Tick::Cover, 1500);
+                self.blind = 0;
+                self.later(Tick::Glass, 6000);
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -896,7 +913,9 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
-            for s in &self.screens {
+            // The veil of a screenshot belongs over the bar, which is in the picture like everything else.
+            let shot = wins::captures(wins::foreground());
+            for s in self.screens.iter().filter(|_| !shot) {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
@@ -1380,6 +1399,34 @@ impl App {
             return;
         }
         self.start_over();
+    }
+    /// Glass that shows nothing of what is behind it is made again, in windows of its own. Not for ever: something black may be behind it.
+    fn look_through(&mut self) {
+        const TRIES: u8 = 3;
+        if self.run.trial || self.run.hands_off || self.solid() || self.wallpaper_glass() || self.game || self.shown.panel.is_some() || !self.visible {
+            return;
+        }
+        let places: Vec<(i32, i32)> = self
+            .screens
+            .iter()
+            .filter(|s| !s.window && s.side == Side::Here)
+            .flat_map(|s| {
+                // Along the upper side, clear of the outline and of everything on it.
+                s.bar.iter().flat_map(move |(_, b)| [0.3, 0.5, 0.7].map(|x| (s.m.x + ((b.rect.x + b.rect.w * x) * s.scale) as i32, s.m.y + ((b.rect.y + 4.0) * s.scale) as i32)))
+            })
+            .collect();
+        if !os::signin::no_view(&places, self.st.pal.tint) {
+            if self.blind > 0 {
+                os::signin::log("the glass is clear again");
+            }
+            return;
+        }
+        self.blind += 1;
+        os::signin::log(&format!("the glass was dark, made again ({} of {TRIES})", self.blind));
+        self.start_over();
+        if self.blind < TRIES {
+            self.after(Tick::Glass, 5000);
+        }
     }
     pub fn start_over(&mut self) {
         let settings = self.shown.settings.take();
