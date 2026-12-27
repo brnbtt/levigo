@@ -134,6 +134,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// What the left island should show, in one's own words.
+    Wish,
     /// Of the widget that is picked: its label, and what it is about.
     Label,
     Content,
@@ -152,6 +154,8 @@ pub enum Slide {
     IconSize,
     /// How round an island is; `Performance` stands for the panels.
     Round(Island),
+    /// All of them.
+    RoundAll,
     Shadow,
     Rim,
     Gap,
@@ -181,6 +185,18 @@ pub enum Edit {
     Reset,
     /// Add the readings of an overlay, in its order.
     Overlay,
+    /// What was last changed, back to how it was.
+    Undo,
+    /// The file has a mistake: write it as the bar shows it.
+    Repair,
+}
+
+/// A row that is being dragged: which one, where it would go, and where it is now in the scrolled part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moving {
+    pub from: usize,
+    pub to: usize,
+    pub y: f32,
 }
 
 /// A change to the settings.
@@ -287,6 +303,12 @@ pub enum Act {
     Update,
     LookForUpdate,
     Minimize,
+    /// The look of the islands as levigo comes with it, or back again.
+    PlainIslands(bool),
+    /// How round each of them is by itself.
+    RoundEach(bool),
+    /// The request for an agent: on the clipboard, or to be read.
+    Request(bool),
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -422,6 +444,17 @@ pub struct State {
     /// The island on the left, and what is wrong with its file.
     pub left: Layout,
     pub left_error: Option<String>,
+    /// The left island before the last change, and what that was.
+    pub left_before: Option<(smooth_core::widgets::Layout, String)>,
+    /// A row of the settings on the pointer.
+    pub moving: Option<Moving>,
+    pub round_each: bool,
+    /// How many screens there are, with a bar or without.
+    pub monitors: usize,
+    /// The islands before they were made plain.
+    pub islands_before: Option<Box<smooth_core::config::Config>>,
+    /// The wish whose request was copied.
+    pub requested: Option<String>,
     /// The widget the settings show in full.
     pub picked: Option<usize>,
     /// Where the settings were taken, until the end of this run.
@@ -514,7 +547,6 @@ pub struct State {
     // The interface itself.
     pub tab: Tab,
     pub day: Date,
-    pub month: bool,
     /// Which of the pages of tiles in Quick settings.
     pub quick_page: u8,
     /// Live captions of Windows are on.
@@ -545,6 +577,12 @@ impl State {
             pal: Palette::new(true, accent, cfg.look.tint),
             left: Layout::before(&cfg.bar),
             left_error: None,
+            left_before: None,
+            moving: None,
+            round_each: false,
+            monitors: 1,
+            islands_before: None,
+            requested: None,
             picked: None,
             texts: Default::default(),
             cfg,
@@ -615,7 +653,6 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
-            month: false,
             quick_page: 0,
             captions: false,
             drafts: Default::default(),

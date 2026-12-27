@@ -65,7 +65,8 @@ impl Look {
             b.rim,
             b.gap,
             b.margin,
-            st.cfg.look.tint,
+            // Solid islands let nothing through.
+            if st.cfg.look.glass == Glass::Solid || !st.look.transparency { 1.0 } else { st.cfg.look.tint },
             on(!b.reserve_space || b.hide != Hide::Never),
             b.icon_size,
             on(b.hide == Hide::Always),
@@ -101,9 +102,9 @@ fn visit(t: f32) -> f32 {
 }
 
 /// What stands behind everything: the wallpaper, or colours of the accent.
-fn backdrop(p: &Painter, st: &State, r: Rect, q: f32) {
+fn backdrop(p: &Painter, st: &State, r: Rect, q: f32, part: f32) {
     match &st.wallpaper {
-        Some(b) => p.image(b, r, q, 1.0),
+        Some(b) => p.image_from(b, r, q, 1.0, part),
         None => {
             let a = st.pal.accent;
             p.fill_gradient(r, q, &[(0.0, a.mix(rgb(0x1b2036), 0.45)), (1.0, a.mix(rgb(0xb0688c), 0.6))], true);
@@ -192,8 +193,7 @@ fn shadow(p: &Painter, r: Rect, q: f32, much: f32, reach: f32) {
 fn island(p: &Painter, c: &Palette, r: Rect, round: f32, l: &Look, k: f32) {
     let q = (r.h / 2.0) * round;
     shadow(p, r, q, l.0[5], 24.0 * k);
-    let solid = if c.dark { rgb(0x1c1c24) } else { rgb(0xf6f6fa) };
-    p.fill(r, q, solid.alpha(0.25 + 0.75 * l.0[9]));
+    p.fill(r, q, c.tint.0.alpha(l.0[9]));
     if l.0[6] > 0.01 {
         p.stroke(r, q, 1.0, c.rim.alpha((c.rim.a * l.0[6] * 1.4).min(1.0)));
     }
@@ -205,7 +205,9 @@ pub fn behind(p: &Painter, st: &State, s: Scene) {
     match s {
         Scene::Theme(_) => {}
         Scene::Badge(_) => p.fill(r, 10.0, st.pal.well),
-        _ => backdrop(p, st, r, if s.live() { 18.0 } else { 10.0 }),
+        // The part of the screen the bar is on.
+        _ if s.live() => backdrop(p, st, r, 18.0, if st.cfg.bar.edge == Edge::Top { 0.0 } else { 1.0 }),
+        _ => backdrop(p, st, r, 10.0, 0.5),
     }
 }
 /// `t`: the phase. `look`: the bar as it is, for the pictures that show it.
@@ -487,7 +489,7 @@ fn desk(p: &mut Painter, c: &Palette, r: Rect, l: &Look, ctx: Ctx, tone: &Tones)
     // The bar is in the lower half of the picture, or in the upper one.
     let y = (r.bottom() - margin - h) * (1.0 - top) + (r.y + margin) * top;
     let strip = (h + margin * 2.0) * (1.0 - l.0[10]);
-    let (from, to) = (r.y + strip * top, r.bottom() - strip * (1.0 - top));
+    let (from, to) = (r.y + strip * top + 12.0 * (1.0 - top), r.bottom() - strip * (1.0 - top) - 12.0 * top);
     let w = r.inset(r.w * 0.0, 0.0);
     p.clip(r);
     window(p, rect(w.x + r.w * 0.16, from, r.w * 0.68, to - from), 8.0, tone);
@@ -530,7 +532,8 @@ fn row(p: &mut Painter, st: &State, r: Rect, l: &Look, ctx: Ctx) {
     let y = (r.bottom() - margin - h) * (1.0 - top) + (r.y + margin) * top;
     p.clip(r);
     // A panel above them, for its corners.
-    let panel = rect(r.cx() + all / 2.0 - 196.0, y - 14.0 - 150.0 + 300.0 * top * 0.7, 196.0, 150.0);
+    let room = r.h - margin - h - 12.0 - 10.0;
+    let panel = rect(r.cx() + all / 2.0 - 196.0, (y - 12.0 - room) * (1.0 - top) + (y + h + 12.0) * top, 196.0, room);
     island(p, &c, panel, 28.0 * l.0[4] / 75.0, l, 1.0);
     let mut x = r.cx() - all / 2.0;
     for (i, w) in w.into_iter().enumerate() {

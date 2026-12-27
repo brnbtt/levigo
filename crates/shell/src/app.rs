@@ -46,6 +46,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// A list goes on under a row that is held at its end.
+    Row,
     /// Can the glass be seen through?
     Glass,
     /// This program was there before Explorer. Has it come?
@@ -172,6 +174,10 @@ pub struct App {
     frames: os::frames::Frames,
     frame: bool,
     /// With `SMOOTH_FRAMES` set: when each of them was painted, and for how long.
+    /// The row the focus goes to with the next picture; and to which of its buttons, if it was on one.
+    pub follow: Option<(usize, Option<isize>)>,
+    /// When somebody else last wrote the file of the left island.
+    pub outside: Option<Instant>,
     /// How often in a row the glass was found dark.
     blind: u8,
     timing: Option<Vec<(Instant, Duration)>>,
@@ -306,6 +312,8 @@ impl App {
             frames: os::frames::Frames::new(link_frames),
             frame: false,
             blind: 0,
+            follow: None,
+            outside: None,
             timing: std::env::var_os("SMOOTH_FRAMES").map(|_| vec![]),
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -673,6 +681,7 @@ impl App {
                 self.after(Tick::Glass, 3000);
             }
             Tick::Glass => self.look_through(),
+            Tick::Row => self.row_again(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -1359,6 +1368,7 @@ impl App {
             crate::drop::accept(s.input);
         }
         self.settings_at = settings;
+        self.st.monitors = util::monitors().len();
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };

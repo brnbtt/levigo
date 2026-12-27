@@ -103,9 +103,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "home" => What::Home,
         "month" => {
-            st.month = true;
+            st.cfg.home.month = true;
             st.tab = Tab::Todo;
             What::Home
+        }
+        // A row on its way to another place.
+        "left-drag" => {
+            st.picked = None;
+            st.moving = Some(Moving { from: 4, to: 1, y: 173.0 });
+            What::Settings(Page::Left)
+        }
+        "left-undo" => {
+            st.picked = None;
+            st.left_before = Some((st.left.clone(), tr("{} was removed").replace("{}", "Tokyo")));
+            What::Settings(Page::Left)
         }
         "notes" => {
             st.tab = Tab::Notes;

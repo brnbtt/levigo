@@ -246,6 +246,7 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.balloons.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -263,7 +264,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
-                self.st.month ^= true;
+                self.set(|c| c.home.month ^= true);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -417,6 +418,25 @@ impl App {
             Act::Set(f) => self.set(|c| f(c)),
             Act::Left(e) => self.edit_left(e),
             Act::Widget(n) => self.pick_widget(n),
+            Act::Request(copy) => self.request(copy),
+            Act::RoundEach(on) => {
+                self.st.round_each = on;
+                if !on {
+                    let v = self.st.cfg.bar.round.middle;
+                    self.set(|c| c.bar.round = smooth_core::config::Round { left: v, middle: v, right: v, panels: v });
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::PlainIslands(plain) => {
+                let like = if plain { Default::default() } else { self.st.islands_before.take().map(|c| *c).unwrap_or_default() };
+                self.st.islands_before = plain.then(|| Box::new(self.st.cfg.clone()));
+                self.set(|c| {
+                    let b = like.bar.clone();
+                    (c.bar.round, c.bar.shadow, c.bar.rim, c.bar.gap, c.bar.margin) = (b.round, b.shadow, b.rim, b.gap, b.margin);
+                    (c.bar.side, c.bar.padding, c.look.tint) = (b.side, b.padding, like.look.tint);
+                });
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -674,6 +694,7 @@ impl App {
                 }
             }
             Field::Name | Field::Font | Field::Github | Field::Label | Field::Content => self.set_field(None),
+            Field::Wish => self.request(true),
         }
     }
     /// Fields that hold a setting take effect when they are left.

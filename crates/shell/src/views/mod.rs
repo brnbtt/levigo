@@ -264,7 +264,7 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
-        st.month = true;
+        st.cfg.home.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);

@@ -13,6 +13,10 @@ use std::path::PathBuf;
 pub fn path() -> PathBuf {
     file("left-island.json")
 }
+/// As it was before somebody else wrote to it.
+pub fn before() -> PathBuf {
+    file("left-island.previous.json")
+}
 
 impl App {
     /// Somebody may have written to it. With a mistake in it the island stays as it is.
@@ -30,6 +34,15 @@ impl App {
             Ok(l) => {
                 if let Some(odd) = l.odd.first() {
                     self.say(tr("A widget was left out"), &format!("{}: {}", odd.0 + 1, odd.2));
+                }
+                if !self.left_text.is_empty() && l != self.st.left {
+                    // Who writes in several steps still gets back to what was there at first.
+                    if self.outside.is_none_or(|t| t.elapsed().as_secs() > 600) || self.st.left_before.is_none() {
+                        let _ = write_atomic(&before(), self.st.left.text().as_bytes());
+                        self.st.left_before = Some((self.st.left.clone(), tr("The file was changed by another program").into()));
+                    }
+                    self.outside = Some(std::time::Instant::now());
+                    self.say(tr("The left island has changed"), tr("Settings → Left island can undo it"));
                 }
                 (self.st.left, self.st.left_error) = (l, None);
             }
@@ -61,9 +74,21 @@ impl App {
             // What was written there by hand is not lost.
             let _ = std::fs::copy(path(), path().with_extension("broken.json"));
         }
+        let was = self.st.left.clone();
+        let name = |i: usize| was.widgets.get(i).map_or(String::new(), |w| if w.label.is_empty() { crate::views::settings::widget_name(w).to_string() } else { w.label.clone() });
+        let mut did = None;
         let v = &mut self.st.left.widgets;
         let n = v.len();
         match e {
+            Edit::Repair => {}
+            Edit::Undo => {
+                let Some((l, _)) = self.st.left_before.take() else { return };
+                self.st.left = l;
+                self.outside = None;
+                self.pick_widget(None);
+                self.write_left();
+                return self.left_changed();
+            }
             Edit::Add(k) if k.once() && v.iter().any(|w| w.kind == k) => return,
             Edit::Add(k) => {
                 v.push(Widget::new(k));
@@ -83,26 +108,67 @@ impl App {
                     last = of;
                     v.push(w);
                 }
+                did = Some(tr("Readings of your overlay were added").into());
                 self.pick_widget(None);
             }
             Edit::Remove(i) if i < n => {
+                did = Some(tr("{} was removed").replace("{}", &name(i)));
                 v.remove(i);
                 self.pick_widget(None);
             }
             Edit::Move(i, by) if i < n => {
                 let to = (i as isize + by).clamp(0, n as isize - 1) as usize;
+                if to == i {
+                    return;
+                }
                 move_item(v, i, to);
+                did = Some(tr("{} was moved").replace("{}", &name(i)));
                 self.st.picked = self.st.picked.map(|_| to);
+                self.follow = Some((to, self.on_button().then_some(by)));
+                let place = tr("{} of {}").replacen("{}", &(to + 1).to_string(), 1).replacen("{}", &n.to_string(), 1);
+                crate::uia::announce(self, &format!("{}: {place}", name(i)));
             }
             Edit::Change(i, f) if i < n => f(&mut v[i]),
             Edit::Reset => {
+                did = Some(tr("All widgets were replaced").into());
                 self.st.left = Layout::before(&self.st.cfg.bar);
                 self.pick_widget(None);
             }
             _ => return,
         }
+        if did.is_some() {
+            self.outside = None;
+        } else if self.outside.is_none() {
+            // To undo what came before would take this back too.
+            self.st.left_before = None;
+        }
+        if let Some(did) = did {
+            self.st.left_before = Some((was, did));
+        }
         self.write_left();
         self.left_changed();
+    }
+    /// Everything an agent has to know for the wish that was typed. levigo sends it nowhere.
+    pub fn request(&mut self, copy: bool) {
+        let wish = self.st.draft(Field::Wish).trim().to_string();
+        if wish.is_empty() {
+            return self.set_field(Some(Field::Wish));
+        }
+        let show = |p: PathBuf| p.to_string_lossy().into_owned();
+        // Without this there would be nothing to go back to before the first change.
+        let _ = write_atomic(&before(), self.st.left.text().as_bytes());
+        let t = smooth_core::agent::request(&wish, &self.st.left, &show(path()), &show(before()), include_str!("../../../docs/LEFT-ISLAND.md"), &self.st.sensors);
+        if copy {
+            if self.copy(&t) {
+                self.st.requested = Some(wish);
+                self.dirty |= topic::VIEW;
+            }
+            return;
+        }
+        let p = file("agent-request.txt");
+        if write_atomic(&p, t.as_bytes()).is_ok() && !self.run.hands_off {
+            smooth_platform::util::open(&show(p));
+        }
     }
     /// Which widget the settings show in full.
     pub fn pick_widget(&mut self, n: Option<usize>) {

@@ -809,6 +809,14 @@ impl Page {
         }
         self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
     }
+    /// A height on the page as one in the scrolled part, and how far it is from the upper and lower end of what can be seen.
+    pub fn body_at(&self, y: f32) -> Option<(f32, f32, f32)> {
+        let b = self.body.as_ref()?;
+        Some((y - b.area.y + b.scroll, y - b.area.y, b.area.bottom() - y))
+    }
+    pub fn body_spots(&self) -> &[Spot] {
+        self.body.as_ref().map_or(&[], |b| &b.out.spots)
+    }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),

@@ -42,6 +42,13 @@ pub enum Grab {
     Window,
     /// The settings, held at this point of theirs.
     Sheet(f32, f32),
+    /// A row of a list: where the first one is, and where on it the pointer took hold.
+    Row {
+        win: isize,
+        from: usize,
+        first: f32,
+        grip: f32,
+    },
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -49,6 +56,7 @@ const APP_DRAG: f32 = 5.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+const ROW_DRAG: f32 = 6.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -131,6 +139,11 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (Slot::Sheet, None) if far > ROW_DRAG => {
+                        let (place, slot, py) = (*place, *slot, *py);
+                        self.take_row(n, h, slot, place, py);
+                        self.drag_row(y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -164,6 +177,7 @@ impl App {
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Window => {}
+            Grab::Row { .. } => self.drag_row(y),
             Grab::Sheet(gx, gy) => {
                 let (gx, gy) = (*gx, *gy);
                 let s = &mut self.screens[n];
@@ -476,6 +490,7 @@ impl App {
             Grab::Window => self.drop_window(),
             // Those who read the screen aloud learn where it is now.
             Grab::Sheet(..) => self.settle_window(),
+            Grab::Row { .. } => self.drop_row(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -501,6 +516,11 @@ impl App {
             }
             Grab::Window => {
                 self.shown.cargo = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Row { .. } => {
+                self.cancel(Tick::Row);
+                self.st.moving = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) | Grab::Sheet(..) => {}
@@ -550,6 +570,10 @@ impl App {
                     _ => c.bar.round.middle = v,
                 })
             }
+            Slide::RoundAll => {
+                let v = (v * 20.0).round() / 20.0;
+                self.set(|c| c.bar.round = smooth_core::config::Round { left: v, middle: v, right: v, panels: v })
+            }
             Slide::Shadow => self.set(|c| c.bar.shadow = (v * 40.0).round() / 20.0),
             Slide::Rim => self.set(|c| c.bar.rim = (v * 40.0).round() / 20.0),
             Slide::Gap => self.set(|c| c.bar.gap = (v * Bar::GAP_MAX).round()),
@@ -565,6 +589,80 @@ impl App {
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
         }
+    }
+
+    // Rows of the settings that can be put in another order.
+
+    fn take_row(&mut self, n: usize, win: isize, slot: Slot, place: Place, py: f32) {
+        let Some((Act::Widget(w), r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+        let Some(from) = w.or(self.st.picked) else { return };
+        let Some(first) = self.screens[n].surface(slot).and_then(|s| s.page.body_spots().iter().find(|s| matches!(s.act, Act::Widget(_))).map(|s| s.r.y)) else { return };
+        self.feel(n, slot, place, None);
+        self.point(n, None);
+        // Closed they are all of one height.
+        self.pick_widget(None);
+        self.grab = Grab::Row { win, from, first, grip: py - r.y };
+    }
+    /// The row follows the pointer, and the others make room. At the ends of the list it goes on by itself.
+    pub fn drag_row(&mut self, y: f32) {
+        let Grab::Row { win, from, first, grip } = self.grab else { return };
+        let Some(n) = self.index(win) else { return };
+        let Some((at, above, below)) = self.screens[n].surface(Slot::Sheet).and_then(|s| s.page.body_at(y - s.rect.y)) else { return };
+        const EDGE: f32 = 44.0;
+        let by = if above < EDGE {
+            above - EDGE
+        } else if below < EDGE {
+            EDGE - below
+        } else {
+            0.0
+        };
+        if by != 0.0 {
+            let _ = self.screens[n].with(&self.st, self.motion, Slot::Sheet, |cx, s| s.page.scroll(cx, &s.what.clone(), by.clamp(-EDGE, EDGE) * 0.4));
+            self.later(Tick::Row, 16);
+        }
+        let last = self.st.left.widgets.len().saturating_sub(1);
+        let step = crate::views::settings::WIDGET;
+        let top = (at - grip).clamp(first - 12.0, first + last as f32 * step + 12.0);
+        let to = (((top - first) / step).round().max(0.0) as usize).min(last);
+        let now = Some(Moving { from, to, y: top });
+        if self.st.moving != now {
+            self.st.moving = now;
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// The list has moved on under a pointer that stands still.
+    pub fn row_again(&mut self) {
+        let Grab::Row { win, .. } = self.grab else { return };
+        if let Some(n) = self.index(win) {
+            let y = self.screens[n].desktop_point(self.last.0, self.last.1).1;
+            self.drag_row(y);
+        }
+    }
+    fn drop_row(&mut self) {
+        self.cancel(Tick::Row);
+        self.dirty |= topic::VIEW;
+        if let Some(m) = self.st.moving.take().filter(|m| m.from != m.to) {
+            self.edit_left(Edit::Move(m.from, m.to as isize - m.from as isize));
+        }
+    }
+    /// Is the focus on one of the buttons of a row, not on the row?
+    pub fn on_button(&self) -> bool {
+        let spot = self.focus.and_then(|(w, slot, p)| self.screens[self.index(w)?].spot(slot, p));
+        spot.is_some_and(|s| matches!(s.0.act, Act::Left(_)))
+    }
+    /// With the keyboard: the row that has the focus goes up or down, and the focus with it.
+    fn push_row(&mut self, by: isize) -> bool {
+        let Some((w, slot, p)) = self.focus else { return false };
+        let act = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone());
+        let row = match act {
+            Some(Act::Widget(n)) => n.or(self.st.picked),
+            Some(Act::Left(Edit::Move(n, _) | Edit::Remove(n))) => Some(n),
+            _ => None,
+        };
+        if let Some(n) = row {
+            self.edit_left(Edit::Move(n, by));
+        }
+        row.is_some()
     }
 
     fn drag_app(&mut self, n: usize, x: f32) {
@@ -796,7 +894,12 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if matches!(self.grab, Grab::Row { .. }) => {
+                self.let_go();
+                return win::capture(None);
+            }
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_UP | VK_DOWN if ctrl && self.push_row(if k == VK_UP { -1 } else { 1 }) => return,
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -979,6 +1082,21 @@ impl App {
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub fn check_focus(&mut self) {
+        // The keyboard stays with a row that has gone elsewhere.
+        if let (Some((row, way)), Some((w, slot, _))) = (self.follow.take(), self.focus) {
+            if let Some(n) = self.index(w) {
+                let find = |f: &dyn Fn(&Act) -> bool| {
+                    let s = self.screens[n].surface(slot)?;
+                    s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| f(&s.act)))
+                };
+                // At the end of the list there is only the way back.
+                let button = |by: isize| find(&|a| matches!(a, Act::Left(Edit::Move(n, b)) if *n == row && b.signum() == by.signum()));
+                let to = way.and_then(|by| button(by).or_else(|| button(-by)));
+                if let Some(p) = to.or_else(|| find(&|a| matches!(a, Act::Widget(n) if n.or(self.st.picked) == Some(row)))) {
+                    self.focus_on(n, slot, p);
+                }
+            }
+        }
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
         if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {

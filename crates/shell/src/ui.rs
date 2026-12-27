@@ -42,6 +42,10 @@ pub mod g {
     pub const CLOSE: char = '\u{E711}';
     pub const TEMPERATURE: char = '\u{E9CA}';
     pub const FAN: char = '\u{E9F3}';
+    pub const GRIP: char = '\u{E76F}';
+    pub const SIDES: char = '\u{E90C}';
+    pub const FIT: char = '\u{E9A6}';
+    pub const UNDO: char = '\u{E7A7}';
     pub const MINIMIZE: char = '\u{E921}';
     pub const CHECK: char = '\u{E73E}';
     pub const RIGHT: char = '\u{E76C}';

@@ -129,6 +129,14 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
     gone.retain(|id| present.contains(id));
 }
 
+/// Where they are kept, so that a restart does not bring them back.
+fn gone_file() -> PathBuf {
+    crate::util::data_dir().join("cleared.txt")
+}
+fn ids_of(text: &str) -> HashSet<u32> {
+    text.split_whitespace().filter_map(|w| w.parse().ok()).collect()
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
@@ -143,7 +151,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
-        let mut gone: HashSet<u32> = HashSet::new();
+        let mut gone = ids_of(&std::fs::read_to_string(gone_file()).unwrap_or_default());
+        let mut kept = gone.clone();
         // Still to be done, if the look right after it fails.
         let (mut cleared, mut forced) = (false, false);
         let mut looks = Looks::default();
@@ -186,6 +195,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
+            if gone != kept {
+                let text = gone.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+                let _ = smooth_core::store::write_atomic(&gone_file(), text.as_bytes());
+                kept.clone_from(&gone);
+            }
             if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
@@ -246,6 +260,14 @@ mod tests {
         // Once they all leave, nothing is remembered and an id may be reused.
         still_gone(&mut gone, &[], false);
         assert!(gone.is_empty());
+    }
+
+    #[test]
+    fn what_was_cleared_is_known_after_a_restart() {
+        let mut gone = ids_of("3 12 x 7");
+        // Windows still hands two of them out, and something new came while nobody looked.
+        still_gone(&mut gone, &[3, 7, 13], false);
+        assert_eq!(gone, HashSet::from([3, 7]));
     }
 
     #[test]
