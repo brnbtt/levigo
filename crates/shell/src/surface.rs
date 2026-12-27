@@ -60,6 +60,7 @@ pub enum Place {
 struct Stage {
     at: Rect,
     scene: Scene,
+    back: Layer,
     layer: Layer,
     /// Of the bar as it is: where it glides from, where to, and since when.
     from: Look,
@@ -76,15 +77,21 @@ const GLIDE: Duration = Duration::from_millis(420);
 
 impl Stage {
     fn new(cx: &Cx, host: &ContainerVisual, at: Rect, scene: Scene) -> Result<Stage> {
-        let layer = cx.gfx.layer()?;
+        let (back, layer) = (cx.gfx.layer()?, cx.gfx.layer()?);
         let r = px(at, cx.scale);
-        layer.visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
-        host.Children()?.InsertAtTop(&layer.visual)?;
+        for l in [&back, &layer] {
+            l.visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+            host.Children()?.InsertAtTop(&l.visual)?;
+        }
         let look = Look::of(cx.st, &cx.gfx.shared, cx.ctx);
         let now = Instant::now();
-        let s = Stage { at, scene, layer, from: look, to: look, turned: now - GLIDE, began: now, until: now, moving: false };
+        let s = Stage { at, scene, back, layer, from: look, to: look, turned: now - GLIDE, began: now, until: now, moving: false };
+        s.behind(cx)?;
         s.paint(cx, 0.0, &look)?;
         Ok(s)
+    }
+    fn behind(&self, cx: &Cx) -> Result<()> {
+        self.back.paint(self.at.w, self.at.h, cx.scale, |p| scenes::behind(p, cx.st, self.scene))
     }
     fn paint(&self, cx: &Cx, phase: f32, look: &Look) -> Result<()> {
         self.layer.paint(self.at.w, self.at.h, cx.scale, |p| scenes::draw(p, cx.st, self.scene, phase, look, cx.ctx))
@@ -132,12 +139,16 @@ impl Stage {
 fn stages(cx: &Cx, host: &ContainerVisual, have: &mut Vec<Stage>, want: &[(Rect, Scene)], again: bool) -> Result<()> {
     if have.len() != want.len() || have.iter().zip(want).any(|(h, w)| (h.at, h.scene) != *w) {
         for s in have.drain(..) {
+            host.Children()?.Remove(&s.back.visual)?;
             host.Children()?.Remove(&s.layer.visual)?;
         }
         for (at, scene) in want {
             have.push(Stage::new(cx, host, *at, *scene)?);
         }
     } else if again {
+        for s in have.iter() {
+            s.behind(cx)?;
+        }
         for s in have.iter().filter(|s| !s.moving) {
             s.paint(cx, 0.0, &s.to)?;
         }

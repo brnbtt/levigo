@@ -36,6 +36,7 @@ static PHASE: AtomicU32 = AtomicU32::new(0);
 fn scenes(p: &mut Painter, st: &State, ctx: Ctx, list: &[(Rect, crate::scenes::Scene)]) {
     let look = crate::scenes::Look::of(st, p.shared(), ctx);
     for (r, s) in list {
+        p.inner(*r, |p| crate::scenes::behind(p, st, *s));
         p.inner(*r, |p| crate::scenes::draw(p, st, *s, PHASE.load(Relaxed) as f32 / 1000.0, &look, ctx));
     }
 }

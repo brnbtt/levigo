@@ -199,15 +199,21 @@ fn island(p: &Painter, c: &Palette, r: Rect, round: f32, l: &Look, k: f32) {
     }
 }
 
+/// What does not move, painted once: scaling the wallpaper takes far longer than everything in front of it.
+pub fn behind(p: &Painter, st: &State, s: Scene) {
+    let r = p.area();
+    match s {
+        Scene::Theme(_) => {}
+        Scene::Badge(_) => p.fill(r, 10.0, st.pal.well),
+        _ => backdrop(p, st, r, if s.live() { 18.0 } else { 10.0 }),
+    }
+}
 /// `t`: the phase. `look`: the bar as it is, for the pictures that show it.
 pub fn draw(p: &mut Painter, st: &State, s: Scene, t: f32, look: &Look, ctx: Ctx) {
     let r = p.area();
     let c = st.pal;
     let here = tones(c.dark);
     let q = 10.0;
-    if !matches!(s, Scene::Theme(_) | Scene::Badge(_)) {
-        backdrop(p, st, r, if s.live() { 18.0 } else { q });
-    }
     match s {
         Scene::Desk => desk(p, &c, r, look, ctx, &here),
         Scene::Row => row(p, st, r, look, ctx),
@@ -417,7 +423,6 @@ pub fn draw(p: &mut Painter, st: &State, s: Scene, t: f32, look: &Look, ctx: Ctx
             }
         }
         Scene::Badge(b) => {
-            p.fill(r, q, c.well);
             let i = r.center(38.0, 38.0);
             // It comes with a small jump.
             let hop = hump((t * 2.0).min(1.0)) * 8.0;
