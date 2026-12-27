@@ -13,7 +13,7 @@ Windows 11, 26300, on x64.
 ## The bar
 
 **Left: yours.** Processor, graphics cards, memory, disks, network, weather, music, clocks of other time zones, text, the first line of any file,
-shortcuts and more. Choose, arrange and adjust them in the settings, or write the [file](docs/LEFT-ISLAND.md) yourself; the bar follows as you save. Timers,
+shortcuts and more. With MSI Afterburner or an RTSS overlay also CPU temperature, power, clocks, fans and FPS. Choose, arrange and adjust them in the settings, or write the [file](docs/LEFT-ISLAND.md) yourself; the bar follows as you save. Timers,
 notifications, screenshots, login codes and the volume appear there too, for as long as they matter. A click on a reading opens the performance panel, with every
 processor core, disk and graphics card.
 
@@ -37,11 +37,11 @@ right click on the volume gives the menu of Windows.
 
 ## Settings
 
-Every choice comes with a small moving picture of what it does, and applies at once. Right-click the bar and choose *Settings*; drag the window by its upper edge. It stays open while you use the bar and other windows.
+The choices that change how things look or move come with a small moving picture of it, and everything applies at once. Right-click the bar and choose *Settings*; the settings are a window like any other.
 
 ![The settings, with pictures of each theme and background](docs/images/settings.png)
 
-- **Islands:** how round each one is, shadow, outline, tint, the space between them and to the edge of the screen.
+- **Islands:** how round each one is, shadow, outline, tint, the space between them, inside them and to the edges of the screen, down to nothing.
 - **Bar:** bottom or top, islands together or at the sides, when it hides, what each screen shows. Maximised windows stop above the islands or fill the screen behind them.
   Between the islands there is nothing: clicks go to what is behind.
 - **Left island:** the widgets.
@@ -77,7 +77,8 @@ target\release\levigo.exe --try         beside the Windows taskbar, nothing hidd
 target\release\levigo.exe --install     copies it to your programs, with a shortcut
 ```
 
-*Settings → General → Start with Windows* starts it when you sign in. To remove it, use *Installed apps* in Windows.
+*Settings → General → Start with Windows* starts it when you sign in, with a task in the Task Scheduler of Windows: what is in the usual list waits until Explorer
+has time for it. How the last sign-ins went is in `signin.log`, next to the settings. To remove it, use *Installed apps* in Windows.
 
 New versions come from the releases of this repository only, never from the original. The bar tells you once when there is one, and a click brings it; nothing is
 installed by itself. Your settings and your left island stay. The download is compared with the size and SHA-256 sum GitHub gives for it and tried before it takes the

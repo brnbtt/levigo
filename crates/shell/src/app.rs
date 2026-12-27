@@ -523,6 +523,10 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// The settings show what there is to put on the left island.
+    fn choosing(&self) -> bool {
+        self.shown.settings.as_ref().is_some_and(|p| p.what == What::Settings(Page::Left)) && self.window().is_some_and(|s| win::placed(s.input).is_some())
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -531,7 +535,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Performance | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.left.widgets.iter().any(|w| w.kind.measured());
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.left.widgets.iter().any(|w| w.kind.measured()) || self.choosing();
         if bar && self.st.has(Kind::File) {
             self.after(Tick::Texts, 5000);
         } else {
@@ -613,6 +617,7 @@ impl App {
                     disk_activity: disk_bar && self.st.left.widgets.iter().any(|w| w.what == Some(DiskShows::Activity)),
                     perf: widget == Some(Island::Performance),
                     gpu: bar && self.st.has(Kind::Gpu),
+                    sensors: bar && self.st.has(Kind::Sensor) || self.choosing(),
                 };
                 let _ = self.to.stats.send(ask);
             }
@@ -1069,6 +1074,24 @@ impl App {
                     st.traffic.pop_front();
                 }
                 st.stats = s;
+                self.dirty |= topic::STATS;
+            }
+            Msg::Sensors(v) => {
+                let names = |v: &[smooth_core::sensors::Reading]| v.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+                // Something can be shown that could not before, or no longer.
+                if names(&v) != names(&st.sensors) {
+                    self.dirty |= topic::VIEW;
+                }
+                for w in st.left.widgets.iter().filter(|w| w.kind == Kind::Sensor) {
+                    if let Some(r) = v.iter().find(|r| r.name.eq_ignore_ascii_case(w.sensor())) {
+                        let h = st.measured.entry(r.name.clone()).or_default();
+                        h.push_back(r.value);
+                        if h.len() > 30 {
+                            h.pop_front();
+                        }
+                    }
+                }
+                st.sensors = v;
                 self.dirty |= topic::STATS;
             }
             Msg::Gpus(v) => {

@@ -26,9 +26,14 @@ This is levigo, a personal version of [Smooth](https://github.com/fursonek/smoot
   the list of notifications Windows keeps. Overlay icons set before this program started are not known until the program sets them again.
 - **Between the islands there is nothing.** The input window is cut to the islands, so the mouse always reached what is behind. What kept windows away is the strip
   reserved for the bar; `bar.reserve_space` decides about it. Explorer's hidden taskbar is set to hide by itself and reserves nothing.
-- **The settings are a window of their own** (`Shown::settings`), beside the one panel that can be open. They close by their button, Esc, or when something goes full
-  screen; the switcher takes their place only while it is up.
-- **The pictures in the settings** (`shell/scenes.rs`) are functions of a phase, each on a small layer of its own (`surface::Stage`). They are painted again only while
+- **The settings are a window of their own.** `Overlay::settings` makes one that is no screen but as large as they are, with an ordinary window (`win::window`) instead of the pair:
+  painting, input and screen readers are the same as everywhere. What is about the bar leaves it out (`Overlay::window`, `App::ours`). It has a class of its own, because allineo looks for the
+  islands by the other one.
+- **What happens on the left island is a part of its own** (`ui.out.live`, `surface::Part`): it is painted on another layer than the widgets, so one thing can fade into the next while nothing
+  around it is touched. The island grows towards the middle of the screen and its content is tied to the outer side, so the widgets do not move.
+- **Sensors are read by others** (`core/sensors.rs`, `platform/sensors.rs`). Afterburner's shared memory is a table. RTSS has only the finished text of an overlay; the file it was made from
+  says which layer shows what, and comparing the two gives names and values. Reading takes well under a millisecond, every two seconds, while something shows it.
+- **The pictures in the settings** (`shell/scenes.rs`) are functions of a phase, each on a small layer of its own (`surface::Stage`), in front of one with what does not move, and at the pace of the screen (`platform/frames.rs`). They are painted again only while
   one is pointed at or the bar has just changed, never with calm or reduced motion, and not at all once the settings are closed.
 - **It updates from its own releases** (`release::REPO`), never from those of the original, and counts them by date: `2026.12.1` is the first of December 2026. The original's 0.7 would be lower, and is refused for its address anyway.
 - **It has a name of its own** (`NAME`) wherever the name is shown and in its folder, shortcut, startup and uninstall entries. The settings folder
@@ -195,7 +200,10 @@ goes, and a screenshot that nobody took flies back into the pill.
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
 3. If both die, the next start (or `levigo --restore`) finds the file.
-4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
+4. At sign-in a task starts this program, often before Explorer (`platform/signin.rs`). Then the note is written and the bit in `StuckRects3` set that makes a taskbar hide by itself, so Explorer makes
+   it outside the screen. A second and a half after it has come the registry says what it said before: without this program, the next sign-in begins with the usual taskbar. Until Explorer is there
+   nobody asks it for anything, and there is no `Shell_TrayWnd` of ours, which it would take for a taskbar that is already running. `signin.log` says how long each step took.
+5. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.

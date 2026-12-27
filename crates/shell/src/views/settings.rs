@@ -255,6 +255,7 @@ impl List<'_, '_, '_> {
             self.ui.p.stroke(whole, ROW_RADIUS, 1.5, c.accent.alpha(0.7));
         }
         let (gl, name, _, col) = kind(w.kind);
+        let name = if w.kind == W::Sensor { w.sensor() } else { name };
         let s = self.ui.spot(row, name, ROW_RADIUS, Act::Widget((!on).then_some(n)));
         (s.role, s.detail) = (Role::Radio(on), w.label.clone());
         let mut q = row.inset(12.0, 0.0);
@@ -290,12 +291,27 @@ impl List<'_, '_, '_> {
     fn about(&self, w: &Widget) -> f32 {
         let rows =
             !w.kind.pieces().is_empty() as u8 + own_colour(w.kind) as u8 + named(w.kind) as u8 + content(w.kind).is_some() as u8 + choices(self.ui.st, w).is_some() as u8 + (w.kind == W::Disk) as u8;
+        let sensors = if w.kind == W::Sensor { self.sensors(w, self.a.w - 32.0).1 } else { 0.0 };
         // Without anything to set it says so.
-        8.0 + rows.max(1) as f32 * 42.0
+        8.0 + rows.max(1) as f32 * 42.0 + sensors
     }
     fn options(&mut self, n: usize, w: &Widget, mut a: Rect) {
         let (st, c) = (self.ui.st, self.ui.c);
         a.cut_top(2.0);
+        if w.kind == W::Sensor {
+            let (list, h) = self.sensors(w, a.w);
+            let r = a.cut_top(h);
+            if list.is_empty() {
+                self.ui.para(tr(MEASURED), rect(r.x, r.y + 8.0, r.w, h - 8.0), 12.5, c.dim);
+            }
+            for (name, q) in list {
+                let (q, on) = (q.offset(r.x, r.y), name.eq_ignore_ascii_case(w.sensor()));
+                self.ui.p.fill(q, 14.0, if on { c.accent } else { c.track });
+                self.ui.center(&name, q, 12.0, if on { 600 } else { 400 }, if on { c.on_accent } else { c.text });
+                let own = name.clone();
+                self.ui.spot(q, &name, 14.0, Act::Left(Edit::Change(n, Rc::new(move |w| w.sensor.clone_from(&own))))).role = Role::Radio(on);
+            }
+        }
         let change = |f: Rc<dyn Fn(&mut Widget)>| Act::Left(Edit::Change(n, f));
         let mut line = |ui: &mut Ui, title: &str| {
             let mut r = a.cut_top(42.0);
@@ -328,7 +344,7 @@ impl List<'_, '_, '_> {
         }
         if named(w.kind) {
             let r = line(self.ui, tr("Name"));
-            self.ui.field(rect(r.x, r.cy() - 16.0, 220.0, 32.0), Field::Label, kind(w.kind).1, None, 13.0);
+            self.ui.field(rect(r.x, r.cy() - 16.0, 220.0, 32.0), Field::Label, if w.kind == W::Sensor { smooth_core::sensors::short(w.sensor()) } else { kind(w.kind).1 }, None, 13.0);
         }
         if let Some((title, hint)) = content(w.kind) {
             let r = line(self.ui, title);
@@ -357,6 +373,31 @@ impl List<'_, '_, '_> {
         }
     }
     /// Everything that can be put there.
+    /// All that is measured now, each on a button with its place, and how high they are together.
+    fn sensors(&self, w: &Widget, width: f32) -> (Vec<(String, Rect)>, f32) {
+        let mut names: Vec<String> = self.ui.st.sensors.iter().map(|r| r.name.clone()).collect();
+        // Of two dozen cores one after the other nobody chooses here; the file can name them.
+        if names.len() > 24 {
+            names.retain(|n| !smooth_core::sensors::single(n));
+        }
+        if names.is_empty() {
+            return (vec![], 48.0);
+        }
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(w.sensor())) {
+            names.insert(0, w.sensor().to_string());
+        }
+        let (mut x, mut y) = (0.0, 6.0);
+        let mut out = vec![];
+        for n in names {
+            let wide = self.ui.p.measure(&n, 12.0, 600) + 24.0;
+            if x > 0.0 && x + wide > width {
+                (x, y) = (0.0, y + 34.0);
+            }
+            out.push((n, rect(x, y, wide, 28.0)));
+            x += wide + 6.0;
+        }
+        (out, y + 34.0)
+    }
     fn gallery(&mut self) {
         let c = self.ui.c;
         const COLUMNS: usize = 3;
@@ -424,6 +465,7 @@ fn kind(k: W) -> (char, &'static str, &'static str, u32) {
         W::Memory => (g::MEMORY, tr("Memory"), tr("How much is in use"), 0xb06cf0),
         W::Disk => (g::DISK, tr("Disk"), tr("Free space or activity"), 0xf08c3a),
         W::Network => (g::NETWORK, tr("Network"), tr("What comes and goes"), 0x2ea8c9),
+        W::Sensor => (g::TEMPERATURE, tr("Sensor"), tr("Temperature, power, FPS"), 0xe0673a),
         W::Weather => (g::SUN, tr("Weather"), tr("The sky over your town"), 0x2f9fd8),
         W::Media => (g::PLAY, tr("Music"), tr("Songs, timers and news"), 0xe5487d),
         W::Clock => (g::CLOCK, tr("Clock"), tr("Here or in another zone"), 0x6b7280),
@@ -451,7 +493,7 @@ fn piece(p: Piece) -> &'static str {
     }
 }
 fn own_colour(k: W) -> bool {
-    matches!(k, W::Cpu | W::Gpu | W::Memory | W::Disk | W::Network | W::Text | W::File)
+    matches!(k, W::Cpu | W::Gpu | W::Memory | W::Disk | W::Network | W::Text | W::File | W::Sensor)
 }
 fn named(k: W) -> bool {
     k.pieces().contains(&Piece::Label)
@@ -486,6 +528,7 @@ fn choices(st: &State, w: &Widget) -> Option<(&'static str, Vec<Choice>)> {
         _ => None,
     }
 }
+const MEASURED: &str = "Temperatures, clocks, power, fans and FPS come from MSI Afterburner or from an overlay of RTSS. Neither is measuring right now.";
 /// A choice among the settings as a card.
 fn card(name: &str, on: bool, s: Scene, f: impl Fn(&mut Config) + 'static) -> Card {
     (name.into(), on, Act::Set(Rc::new(f)), s)
@@ -606,6 +649,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Add a widget"));
             l.gallery();
+            if st.sensors.iter().any(|r| r.name != "Framerate" && r.name != "Frametime") {
+                l.with(g::TEMPERATURE).button(tr("Everything your overlay measures"), tr("One widget for each reading of RTSS or MSI Afterburner"), tr("Add"), Act::Left(Edit::Overlay));
+            } else {
+                l.note(tr(MEASURED));
+            }
             l.section(tr("The file"));
             l.with(g::EDIT).button("left-island.json", tr("Changes there show at once"), tr("Open"), Act::Url(crate::left::path().to_string_lossy().into_owned()));
             l.with(g::RESTART).button(tr("As it was at first"), "", tr("Reset"), Act::Left(Edit::Reset));

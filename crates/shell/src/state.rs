@@ -179,6 +179,8 @@ pub enum Edit {
     Change(usize, Rc<dyn Fn(&mut Widget)>),
     /// As it was before there was a file.
     Reset,
+    /// Add the readings of an overlay, in its order.
+    Overlay,
 }
 
 /// A change to the settings.
@@ -479,6 +481,9 @@ pub struct State {
     pub chosen: Perf,
     /// The graphics cards, while one is on the bar.
     pub gpus: Vec<os::perf::Gpu>,
+    /// What Afterburner and RTSS know, and the last minute of what is on the bar.
+    pub sensors: Vec<smooth_core::sensors::Reading>,
+    pub measured: HashMap<String, VecDeque<f32>>,
     /// What StartAllBack is set to, if it is here.
     pub startallback: Option<u32>,
 
@@ -583,6 +588,8 @@ impl State {
             traces: Default::default(),
             chosen: Perf::Cpu,
             gpus: vec![],
+            sensors: vec![],
+            measured: Default::default(),
             startallback: None,
             notes: vec![],
             notes_denied: false,

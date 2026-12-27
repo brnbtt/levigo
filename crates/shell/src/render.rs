@@ -18,7 +18,7 @@ use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::{Plan, Window};
-use smooth_core::widgets::{Kind, Widget};
+use smooth_core::widgets::{Kind, Piece, Widget};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -170,7 +170,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray" | "tray-pins" | "tray-bar" | "tray-square" => {
+        "tray" | "tray-pins" | "tray-bar" | "tray-square" | "tray-sensors" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -192,6 +192,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                "tray-sensors" => {
+                    readings(st);
+                    let one = |s: &str, l: &str, show: Option<Vec<Piece>>, c: &str| Widget { sensor: s.into(), label: l.into(), show, color: c.into(), ..Widget::new(Kind::Sensor) };
+                    let value = || Some(vec![Piece::Value]);
+                    st.left.widgets = vec![
+                        one("Framerate", "", None, ""),
+                        one("Frametime", "", value(), ""),
+                        Widget::new(Kind::Divider),
+                        one("CPU usage", "CPU", None, "#7dd3fc"),
+                        one("CPU temperature", "", Some(vec![Piece::Value, Piece::Chart]), "#7dd3fc"),
+                        one("CPU power", "", value(), "#7dd3fc"),
+                        Widget::new(Kind::Divider),
+                        one("GPU1 usage", "GPU", None, "#4ade80"),
+                        one("GPU1 temperature", "", value(), "#4ade80"),
+                        one("GPU1 power", "", value(), "#4ade80"),
+                    ];
+                    st.code = None;
+                    st.track = None;
+                    return Some(vec![]);
+                }
                 "tray-bar" | "tray-square" => {
                     if name == "tray-square" {
                         st.cfg.bar.stick = true;
@@ -254,6 +274,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     (d.zone, d.label) = (Some(9.0), "Tokyo".into());
                     st.left.widgets = [Kind::Cpu, Kind::Gpu, Kind::Disk, Kind::Divider].map(Widget::new).into_iter().chain([d]).chain([Kind::Weather, Kind::Media].map(Widget::new)).collect();
                     st.picked = Some(1);
+                }
+                if p == "sensors" {
+                    readings(st);
+                    let mut t = Widget::new(Kind::Sensor);
+                    t.show = Some(vec![Piece::Icon, Piece::Label, Piece::Value, Piece::Chart]);
+                    st.left.widgets = vec![Widget::new(Kind::Cpu), t, Widget::new(Kind::Memory), Widget::new(Kind::Media)];
+                    st.picked = Some(1);
+                    return Some(vec![What::Settings(Page::Left)]);
                 }
                 What::Settings(page(p)?)
             }
@@ -401,6 +429,27 @@ fn copy(st: &mut State) {
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }
+}
+
+/// As an overlay of RTSS would tell them, during a game.
+fn readings(st: &mut State) {
+    st.sensors = [
+        ("Framerate", 144.0, "FPS"),
+        ("Frametime", 6.9, "ms"),
+        ("CPU usage", 38.0, "%"),
+        ("CPU temperature", 64.0, "°C"),
+        ("CPU power", 92.0, "W"),
+        ("CPU clock", 5100.0, "MHz"),
+        ("GPU1 usage", 97.0, "%"),
+        ("GPU1 temperature", 67.0, "°C"),
+        ("GPU1 power", 285.0, "W"),
+        ("GPU1 memory usage", 9.4, "GB"),
+        ("GPU1 fan speed", 46.0, "%"),
+    ]
+    .map(|(n, value, u)| smooth_core::sensors::Reading { name: n.into(), value, unit: u.into() })
+    .into();
+    let warm = (0..30).map(|i| 58.0 + (i as f32 * 0.5).sin() * 5.0 + i as f32 * 0.15).collect();
+    st.measured.insert("CPU temperature".into(), warm);
 }
 
 fn new_version(newer: bool) -> Update {

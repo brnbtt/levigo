@@ -32,6 +32,7 @@ is too narrow for all of them and the apps, the last ones are left out.
 | `memory` | memory in use, `detail`: how much that is | `icon` `label` `value` `detail` | |
 | `disk` | a disk | `icon` `label` `value` `detail` | `drive`: its letter; `what`: `free` or `activity` |
 | `network` | down and up | `icon` `value` `chart` | |
+| `sensor` | a temperature, a clock, power, a fan, FPS | `icon` `label` `value` `chart` | `sensor`: which, see below |
 | `weather` | needs a town in the settings; `detail`: high and low | `icon` `label` `value` `detail` | |
 | `media` | the song, and timers, notifications, the volume | | |
 | `clock` | the time; `detail`: the day | `icon` `label` `value` `detail` | `zone`: hours from UTC, such as `5.5` |
@@ -41,6 +42,25 @@ is too narrow for all of them and the apps, the last ones are left out.
 | `ai` `github` `screen-time` `wallpaper` | as set in the settings | | |
 | `divider` | a line | | |
 | `space` | nothing | | `width`: 2 to 200 |
+
+## Sensors
+
+levigo reads no sensors itself, as that takes a driver. It shows what other programs measure:
+
+- **RTSS** with an overlay made in its Overlay Editor: every value that is in the overlay, whether it can be seen at the moment or not. FPS and frame time come from RTSS itself, while a game runs.
+- **MSI Afterburner**: everything ticked under *Settings → Monitoring*. It has to be measuring; *Pause* in its monitoring window stops that.
+
+If both know the same, RTSS is asked first. *Settings → Left island* lists what there is right now. In the file the names are those of the two programs:
+
+```json
+{ "type": "sensor", "sensor": "CPU temperature", "show": ["label", "value", "chart"], "color": "#7dd3fc" },
+{ "type": "sensor", "sensor": "GPU1 power", "label": "GPU" },
+{ "type": "sensor", "sensor": "Framerate" },
+{ "type": "sensor", "sensor": "CPU3 clock" }
+```
+
+Others are `Frametime`, `CPU usage`, `CPU power`, `CPU clock`, `GPU1 usage`, `GPU1 temperature`, `GPU1 memory usage`, `GPU1 fan speed` and `RAM usage`. A sensor nobody measures at the moment is
+not on the bar, and comes back by itself. Above 85 °C a temperature turns yellow, above 95 °C red.
 
 ## For all of them
 

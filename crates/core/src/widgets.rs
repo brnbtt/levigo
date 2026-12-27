@@ -14,7 +14,7 @@ macro_rules! words {
         impl $n { pub const ALL: &'static [$n] = &[$($n::$v),+]; }
     };
 }
-words!(Kind { Cpu, Gpu, Memory, Disk, Network, Weather, Media, Clock, Text, File, Launch, Ai, Github, ScreenTime, Wallpaper, Divider, Space });
+words!(Kind { Cpu, Gpu, Memory, Disk, Network, Sensor, Weather, Media, Clock, Text, File, Launch, Ai, Github, ScreenTime, Wallpaper, Divider, Space });
 words!(
     /// What a widget is made of.
     Piece { Icon, Label, Value, Detail, Chart }
@@ -41,6 +41,9 @@ pub struct Widget {
     /// Part of the name of a graphics card; empty for the one with the most memory.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub card: String,
+    /// The name of a reading, such as `CPU temperature`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sensor: String,
     /// Hours from UTC; without it a clock shows the time here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<f32>,
@@ -64,7 +67,7 @@ impl Kind {
     pub fn pieces(self) -> &'static [Piece] {
         use Piece::*;
         match self {
-            Kind::Cpu => &[Icon, Label, Value, Chart],
+            Kind::Cpu | Kind::Sensor => &[Icon, Label, Value, Chart],
             Kind::Gpu | Kind::Memory | Kind::Disk | Kind::Weather | Kind::Clock => &[Icon, Label, Value, Detail],
             Kind::Network => &[Icon, Value, Chart],
             Kind::File => &[Icon, Label, Value],
@@ -78,8 +81,7 @@ impl Kind {
             Kind::Cpu => &[Icon, Value, Chart],
             Kind::Gpu => &[Label, Value, Detail],
             Kind::Memory | Kind::Disk => &[Icon, Value, Detail],
-            Kind::Clock => &[Label, Value],
-            Kind::File => &[Label, Value],
+            Kind::Clock | Kind::File | Kind::Sensor => &[Label, Value],
             _ => &[Icon, Value],
         }
     }
@@ -89,7 +91,7 @@ impl Kind {
     }
     /// It reads the load of the computer.
     pub fn measured(self) -> bool {
-        matches!(self, Kind::Cpu | Kind::Gpu | Kind::Memory | Kind::Disk | Kind::Network)
+        matches!(self, Kind::Cpu | Kind::Gpu | Kind::Memory | Kind::Disk | Kind::Network | Kind::Sensor)
     }
 }
 
@@ -103,6 +105,7 @@ impl Widget {
             drive: String::new(),
             what: None,
             card: String::new(),
+            sensor: String::new(),
             zone: None,
             text: String::new(),
             path: String::new(),
@@ -124,6 +127,14 @@ impl Widget {
         }
         if !v.is_empty() {
             self.show = Some(v);
+        }
+    }
+    /// Which reading a sensor shows. Everybody asks for this one first.
+    pub fn sensor(&self) -> &str {
+        if self.sensor.is_empty() {
+            "CPU temperature"
+        } else {
+            &self.sensor
         }
     }
     pub fn tint(&self) -> Option<Color> {

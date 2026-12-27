@@ -228,6 +228,10 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
+        "Sensor",
+        "Temperature, power, FPS",
+        "Everything your overlay measures",
+        "One widget for each reading of RTSS or MSI Afterburner",
         "When something opens",
         "When something happens",
         "Songs, copies, screenshots and notifications on the left island",

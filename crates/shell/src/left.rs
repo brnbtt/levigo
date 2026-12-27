@@ -5,8 +5,9 @@ use crate::views::topic;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::layout::move_item;
+use smooth_core::sensors;
 use smooth_core::store::write_atomic;
-use smooth_core::widgets::{hours, Kind, Layout, Widget};
+use smooth_core::widgets::{hours, Kind, Layout, Piece, Widget};
 use std::path::PathBuf;
 
 pub fn path() -> PathBuf {
@@ -67,6 +68,22 @@ impl App {
             Edit::Add(k) => {
                 v.push(Widget::new(k));
                 self.pick_widget(Some(n));
+            }
+            Edit::Overlay => {
+                let mut last = String::new();
+                let have: Vec<String> = v.iter().filter(|w| w.kind == Kind::Sensor).map(|w| w.sensor().to_string()).collect();
+                for r in self.st.sensors.iter().filter(|r| !sensors::single(&r.name) && !r.name.contains("otal") && !have.contains(&r.name)) {
+                    let mut w = Widget::new(Kind::Sensor);
+                    w.sensor.clone_from(&r.name);
+                    // One name for all there is about the same thing.
+                    let of = sensors::short(&r.name).to_string();
+                    if of == last {
+                        w.show = Some(vec![Piece::Value]);
+                    }
+                    last = of;
+                    v.push(w);
+                }
+                self.pick_widget(None);
             }
             Edit::Remove(i) if i < n => {
                 v.remove(i);

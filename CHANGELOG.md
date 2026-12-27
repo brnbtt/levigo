@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.3
+
+### New
+
+- Readings from MSI Afterburner and from an overlay of RTSS on the left island: temperature, power, clocks, fans, video memory, FPS and frame time. Each can be chosen, named, coloured and arranged like the other widgets. Nothing has to be installed for it.
+- levigo starts as soon as you sign in, before the Windows taskbar, which begins out of sight.
+- The settings are a window like any other: on the taskbar, behind other windows if you like, and it can be minimised.
+- Space to the bottom and to the sides of the screen, down to nothing, and how much room there is inside the islands. Under Settings → Islands.
+
+### Better
+
+- A song, a copy, a screenshot or a notification changes only its own place on the left island. The rest stays where it is, and the island keeps its height. Those who liked the flying screenshots can have them back under Settings → Appearance.
+- The pictures in the settings show the thing itself, and move with every picture of the screen, also on fast ones.
+- Maximised windows no longer reach under the islands when these stand on the edge of the screen.
+
 ## 2026.12.2
 
 - The name is now levigo. Install it once by hand: it takes the place of smooth-v.orange and keeps your settings and your left island. Later versions are offered by the bar.

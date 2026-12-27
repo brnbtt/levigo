@@ -59,6 +59,16 @@ fn main() {
                 wait(700);
                 audio::stop_listening();
             }
+            "sensors" => {
+                let mut s = sensors::Sensors::default();
+                for r in s.read() {
+                    println!("{} = {} {}", r.name, r.value, r.unit);
+                }
+                println!("{:?}", t.elapsed());
+                let t = Instant::now();
+                s.read();
+                println!("again {:?}", t.elapsed());
+            }
             "frames" => {
                 // How far apart the pictures of the screen are, as the program hears of them.
                 let mut v = vec![];

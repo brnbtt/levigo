@@ -111,6 +111,7 @@ fn detail(st: &State, w: &Widget) -> String {
         W::Gpu => st
             .gpu_of(&w.card)
             .map_or(String::new(), |(_, g)| [Some(g.name.clone()), g.load.map(percent), g.temperature.map(|t| format!("{} °C", t.round()))].into_iter().flatten().collect::<Vec<_>>().join(", ")),
+        W::Sensor => sensed(st, w).map_or(String::new(), |r| format!("{}: {}", r.name, r.text().0)),
         W::Weather => st.weather.as_ref().map_or(String::new(), |w| degrees(st, w.temp)),
         W::Disk => disk(st, w).map_or(String::new(), |d| match w.what.unwrap_or(DiskShows::Free) {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
@@ -364,6 +365,13 @@ fn opens(st: &State, w: &Widget) -> Act {
         W::Memory => Act::Monitor(Perf::Memory),
         W::Disk => Act::Monitor(Perf::Volume(disk(st, w).map_or('C', |d| d.letter))),
         W::Network => Act::Monitor(Perf::Network),
+        W::Sensor => Act::Monitor(if w.sensor().starts_with("GPU") {
+            Perf::Gpu(st.gpu_of("").map_or(0, |g| g.0))
+        } else if w.sensor().contains("RAM") {
+            Perf::Memory
+        } else {
+            Perf::Cpu
+        }),
         W::Weather => Act::Toggle(What::Weather),
         W::Media | W::Clock => Act::Toggle(What::Home),
         W::Ai => widget(Island::Ai),
@@ -375,8 +383,13 @@ fn opens(st: &State, w: &Widget) -> Act {
     }
 }
 /// Whether there is anything to show of it.
-fn there(st: &State, k: W) -> bool {
-    match k {
+/// What a sensor widget is about, while somebody measures it.
+fn sensed<'x>(st: &'x State, w: &Widget) -> Option<&'x smooth_core::sensors::Reading> {
+    st.sensors.iter().find(|r| r.name.eq_ignore_ascii_case(w.sensor()))
+}
+fn there(st: &State, w: &Widget) -> bool {
+    match w.kind {
+        W::Sensor => sensed(st, w).is_some(),
         W::Weather => st.weather.is_some(),
         W::Media => st.pill() != Pill::Idle,
         _ => true,
@@ -386,8 +399,8 @@ fn there(st: &State, k: W) -> bool {
 /// are, or at the end if they are not wanted: a notification has to go somewhere, and there nothing has to move for it.
 fn left(f: &mut Flow, st: &State, ctx: Ctx) {
     let media = Widget::new(W::Media);
-    let mut list: Vec<&Widget> = st.left.widgets.iter().take(ctx.parts).filter(|w| there(st, w.kind)).collect();
-    if !list.iter().any(|w| w.kind == W::Media) && there(st, W::Media) {
+    let mut list: Vec<&Widget> = st.left.widgets.iter().take(ctx.parts).filter(|w| there(st, w)).collect();
+    if !list.iter().any(|w| w.kind == W::Media) && there(st, &media) {
         list.push(&media);
     }
     let c = f.c;
@@ -430,11 +443,17 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
         // Without words on it, it says them when pointed at.
         let tip = match w.kind {
             W::Ai if st.cfg.ai.detail == Detail::Rings => Some(what.clone()),
-            W::Gpu | W::Disk => Some(what.clone()),
+            W::Gpu | W::Disk | W::Sensor => Some(what.clone()),
             W::Launch => Some(launches(st, w)),
             _ => None,
         };
-        let label = if w.label.is_empty() { super::settings::kind_name(w.kind) } else { &w.label };
+        let label = if w.kind == W::Sensor {
+            w.sensor()
+        } else if w.label.is_empty() {
+            super::settings::kind_name(w.kind)
+        } else {
+            &w.label
+        };
         chunk(f, Chunk { label, detail: what, tip, act: opens(st, w), alt: Act::Open(What::Menu(Menu::Bar)), pad: 9.0 }, |f| reading(f, st, w));
         f.room(if n + 1 == last { 6.0 } else { 0.0 });
     }
@@ -541,6 +560,33 @@ pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
                 space!(8.0);
                 let h: Vec<f32> = st.cpu.iter().copied().collect();
                 sparkline(f, &h, load_color(&c, v));
+            }
+        }
+        W::Sensor => {
+            let r = sensed(st, w);
+            if on(Piece::Icon) {
+                f.icon(sensor_glyph(w.sensor()), 14.0, c.dim);
+            }
+            let name = smooth_core::sensors::short(w.sensor());
+            if !w.label.is_empty() || !name.is_empty() {
+                label!(name);
+            }
+            if on(Piece::Value) {
+                space!(7.0);
+                let (t, wide) = r.map_or(("–".into(), "88".into()), |r| r.text());
+                let hot = r.filter(|r| r.unit == "°C").map_or(0.0, |r| r.value);
+                let col = match hot {
+                    95.0.. => c.bad,
+                    85.0.. => c.warn,
+                    _ => w.tint().unwrap_or(c.text),
+                };
+                f.sized(&t, &wide, 13.0, 600, col);
+            }
+            if on(Piece::Chart) {
+                space!(8.0);
+                let h: Vec<f32> = r.and_then(|r| st.measured.get(&r.name)).map_or(vec![], |h| h.iter().copied().collect());
+                let most = r.and_then(|r| r.most()).unwrap_or(h.iter().fold(1.0, |a: f32, b| a.max(*b)) * 1.15);
+                sparkline(f, &h.iter().map(|v| v / most).collect::<Vec<_>>(), c.accent);
             }
         }
         W::Disk => {
@@ -669,6 +715,25 @@ pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
         W::Media | W::Divider | W::Space => {}
     }
     f.c = before;
+}
+fn sensor_glyph(name: &str) -> char {
+    let n = name.to_lowercase();
+    let has = |w: &str| n.contains(w);
+    if has("temp") {
+        g::TEMPERATURE
+    } else if has("power") || has("voltage") {
+        g::BOLT
+    } else if has("fan") {
+        g::FAN
+    } else if has("frame") {
+        g::GAME
+    } else if has("memory") || has("ram") {
+        g::MEMORY
+    } else if has("gpu") {
+        g::SCREEN
+    } else {
+        g::CPU
+    }
 }
 /// The last minute of something as a small line.
 fn sparkline(f: &mut Flow, values: &[f32], col: Color) {
@@ -1051,11 +1116,11 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.track = Some(smooth_platform::media::Track { title: "Song".into(), playing: true, ..track() });
-        assert_eq!((st.pill(), there(&st, W::Media)), (Pill::Media, true));
+        assert_eq!((st.pill(), there(&st, &Widget::new(W::Media))), (Pill::Media, true));
         st.left.widgets = vec![Widget::new(W::Cpu)];
-        assert_eq!((st.pill(), there(&st, W::Media)), (Pill::Idle, false));
+        assert_eq!((st.pill(), there(&st, &Widget::new(W::Media))), (Pill::Idle, false));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(9));
-        assert!(there(&st, W::Media), "the volume is shown all the same");
+        assert!(there(&st, &Widget::new(W::Media)), "the volume is shown all the same");
     }
     fn track() -> smooth_platform::media::Track {
         smooth_platform::media::Track {
