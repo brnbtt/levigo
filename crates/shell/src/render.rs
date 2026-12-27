@@ -18,7 +18,7 @@ use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::{Plan, Window};
-use smooth_core::widgets::{Kind, Piece, Widget};
+use smooth_core::widgets::{Kind, Piece, Style, Widget};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -181,7 +181,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray" | "tray-pins" | "tray-bar" | "tray-square" | "tray-sensors" => {
+        "tray" | "tray-pins" | "tray-bar" | "tray-square" | "tray-sensors" | "tray-line" | "tray-stacked" | "tray-plate" | "tray-line-hot" | "tray-stacked-hot" | "tray-plate-hot" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -203,6 +203,37 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
+                _ if ["tray-line", "tray-stacked", "tray-plate"].iter().any(|n| name.starts_with(n)) => {
+                    readings(st);
+                    measure(st);
+                    st.gpus = st.perf.take().map(|p| p.gpus).unwrap_or_default();
+                    st.left.widgets = [Kind::Cpu, Kind::Weather, Kind::Media].map(Widget::new).into();
+                    st.left.group(match name.trim_end_matches("-hot") {
+                        "tray-line" => Style::Line,
+                        "tray-stacked" => Style::Stacked,
+                        _ => Style::Plate,
+                    });
+                    (st.code, st.track) = (None, None);
+                    st.own.clear();
+                    st.events.clear();
+                    // A bar that is low and close to the edge.
+                    let b = &mut st.cfg.bar;
+                    (b.stick, b.round, b.gap, b.margin, b.side, b.padding) = (true, Round { left: 0.5, middle: 0.5, right: 0.5, panels: 0.5 }, 10.0, 4.0, Some(4.0), 0.75);
+                    (b.shadow, b.rim) = (0.5, 1.0);
+                    let hot = name.ends_with("-hot");
+                    st.stats.cpu = if hot { 0.97 } else { 0.07 };
+                    (st.stats.mem_total, st.stats.mem_used) = (32 << 30, if hot { 30 << 30 } else { 12 << 30 });
+                    if let Some(d) = st.stats.disks.first_mut() {
+                        (d.total, d.free) = (1000 << 30, 412 << 30);
+                    }
+                    for r in st.sensors.iter_mut().filter(|r| r.name == "CPU temperature") {
+                        r.value = if hot { 91.0 } else { 48.0 };
+                    }
+                    for g in &mut st.gpus {
+                        (g.load, g.temperature) = (Some(if hot { 0.99 } else { 0.03 }), Some(if hot { 71.0 } else { 41.0 }));
+                    }
+                    return Some(vec![]);
+                }
                 "tray-sensors" => {
                     readings(st);
                     let one = |s: &str, l: &str, show: Option<Vec<Piece>>, c: &str| Widget { sensor: s.into(), label: l.into(), show, color: c.into(), ..Widget::new(Kind::Sensor) };

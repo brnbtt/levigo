@@ -185,6 +185,8 @@ pub enum Edit {
     Reset,
     /// Add the readings of an overlay, in its order.
     Overlay,
+    /// The readings of the computer as one group, or each by itself again.
+    Group(Option<smooth_core::widgets::Style>),
     /// What was last changed, back to how it was.
     Undo,
     /// The file has a mistake: write it as the bar shows it.

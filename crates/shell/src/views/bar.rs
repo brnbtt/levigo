@@ -8,7 +8,7 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
-use smooth_core::widgets::{Kind as W, Piece, Widget};
+use smooth_core::widgets::{Kind as W, Piece, Style, Widget};
 use smooth_core::{rect, Rect};
 
 /// How high the islands are, and how much of the bar an app takes, with as much room inside as the user likes.
@@ -107,7 +107,10 @@ fn detail(st: &State, w: &Widget) -> String {
     let s = &st.stats;
     match w.kind {
         W::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        W::Cpu => percent(s.cpu),
+        W::Cpu => {
+            let heat = sensed(st, w).filter(|_| w.shows(Piece::Detail)).map(|r| r.text().0);
+            [Some(percent(s.cpu)), heat].into_iter().flatten().collect::<Vec<_>>().join(", ")
+        }
         W::Gpu => st
             .gpu_of(&w.card)
             .map_or(String::new(), |(_, g)| [Some(g.name.clone()), g.load.map(percent), g.temperature.map(|t| format!("{} °C", t.round()))].into_iter().flatten().collect::<Vec<_>>().join(", ")),
@@ -439,6 +442,25 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
             _ => {}
         }
         f.room(if n == 0 { 6.0 } else { 0.0 });
+        let style = w.style();
+        let near = |k: Option<&&Widget>| style.is_some() && k.is_some_and(|k| k.style() == style);
+        if style == Some(Style::Plate) {
+            if near(n.checked_sub(1).and_then(|n| list.get(n))) {
+                f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 12.0), 0.0, c.line));
+            } else {
+                let mut m = Flow { ui: None, sh: f.sh, c, x: 0.0, h: f.h, pad: 1.0 };
+                for (i, w) in list[n..].iter().take_while(|w| w.style() == style).enumerate() {
+                    m.x += if i > 0 { 1.0 } else { 0.0 };
+                    m.gap(8.0);
+                    reading(&mut m, st, w);
+                    m.gap(8.0);
+                }
+                let r = rect(f.x, f.h / 2.0 - 14.0, m.x, 28.0);
+                if let Some(ui) = &mut f.ui {
+                    ui.p.fill(r, 9.0, c.card);
+                }
+            }
+        }
         let what = detail(st, w);
         // Without words on it, it says them when pointed at.
         let tip = match w.kind {
@@ -454,7 +476,13 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
         } else {
             &w.label
         };
-        chunk(f, Chunk { label, detail: what, tip, act: opens(st, w), alt: Act::Open(What::Menu(Menu::Bar)), pad: 9.0 }, |f| reading(f, st, w));
+        // The distances within a group make it one, so they stay whatever the islands have.
+        let pad = f.pad;
+        if style.is_some() {
+            f.pad = 1.0;
+        }
+        chunk(f, Chunk { label, detail: what, tip, act: opens(st, w), alt: Act::Open(What::Menu(Menu::Bar)), pad: if style.is_some() { 8.0 } else { 9.0 } }, |f| reading(f, st, w));
+        f.pad = pad;
         f.room(if n + 1 == last { 6.0 } else { 0.0 });
     }
 }
@@ -471,8 +499,114 @@ fn launches(st: &State, w: &Widget) -> String {
     }
 }
 
+/// A value that wants to be seen: how far it is above the limit. `far`: from there on it is bad.
+fn stands_out(c: &Palette, v: f32, limit: Option<f32>, far: f32) -> Option<Color> {
+    let over = v - limit?;
+    (over >= 0.0).then_some(if over >= far { c.bad } else { c.warn })
+}
+/// A text, the widest it gets, and its colour if it is not the usual one.
+type Cell = (String, String, Option<Color>);
+fn widest(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
+}
+/// What a reading says in a group: its name and its values.
+fn cells(st: &State, w: &Widget) -> (String, Vec<Cell>) {
+    let c = &st.pal;
+    let (value, detail) = (w.shows(Piece::Value), w.shows(Piece::Detail));
+    let load = |v: Option<f32>, col| (v.map_or("–".into(), percent), "88%".into(), col);
+    let heat = |t: f32| (format!("{t:.0}°C"), "88°C".into(), stands_out(c, t, w.limit(), 10.0));
+    let mut out: Vec<Cell> = vec![];
+    let name = match w.kind {
+        W::Cpu => {
+            out.extend(value.then(|| load(Some(st.stats.cpu), None)));
+            out.extend(sensed(st, w).filter(|_| detail).map(|r| if r.unit == "°C" { heat(r.value) } else { (r.text().0, r.text().1, None) }));
+            "CPU".into()
+        }
+        W::Gpu => {
+            let g = st.gpu_of(&w.card).map(|g| g.1);
+            out.extend(value.then(|| load(g.and_then(|g| g.load), None)));
+            out.extend(g.and_then(|g| g.temperature).filter(|_| detail).map(heat));
+            "GPU".into()
+        }
+        W::Memory => {
+            let s = &st.stats;
+            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            let col = stands_out(c, v * 100.0, w.limit(), 5.0);
+            out.extend(value.then(|| load(Some(v), col)));
+            out.extend(detail.then(|| (bytes(s.mem_used), widest(&bytes(s.mem_total)), None)));
+            "RAM".into()
+        }
+        W::Disk => {
+            let d = disk(st, w).cloned().unwrap_or_default();
+            let free = w.what.unwrap_or(DiskShows::Free) == DiskShows::Free;
+            let used = if d.total > 0 { 100.0 - d.free as f32 / d.total as f32 * 100.0 } else { 0.0 };
+            let col = stands_out(c, used, w.limit(), 5.0).filter(|_| free);
+            out.extend(value.then(|| if free { (bytes(d.free), widest(&bytes(d.free)), col) } else { load(Some(d.busy), None) }));
+            out.extend(detail.then(|| (if free { tr("free") } else { tr("active") }.into(), String::new(), Some(c.dim))));
+            if w.drive.is_empty() {
+                "DISK".into()
+            } else {
+                format!("{}:", d.letter)
+            }
+        }
+        _ => {
+            let r = sensed(st, w);
+            let (t, wide) = r.map_or(("–".into(), "88".into()), |r| r.text());
+            let col = r.filter(|r| r.unit == "°C").and_then(|r| stands_out(c, r.value, w.limit(), 10.0));
+            out.extend(value.then_some((t, wide, col)));
+            smooth_core::sensors::short(w.sensor()).into()
+        }
+    };
+    let name = if w.label.is_empty() { name } else { w.label.clone() };
+    (if w.shows(Piece::Label) { name } else { String::new() }, out)
+}
+/// One reading of a group. The numbers end where they ended before, so nothing beside them moves.
+fn quiet(f: &mut Flow, st: &State, w: &Widget, style: Style) {
+    let c = f.c;
+    let (name, cells) = cells(st, w);
+    let ink = w.tint().unwrap_or(c.dim);
+    let (small, size) = if style == Style::Stacked { (9.5, 12.5) } else { (11.0, 13.0) };
+    let wide = |s: &str, size: f32| f.sh.measure(s, size, 600, None).0.ceil() + 1.0;
+    // The place is that of two digits. Three, such as 100%, reach into the room before them, a little smaller, and move nothing.
+    let more = |x: &Cell| x.1.starts_with("88") && x.0.chars().filter(char::is_ascii_digit).count() == 3;
+    let w: Vec<f32> = cells.iter().map(|x| if more(x) { wide(&x.1, size) } else { wide(&x.0, size).max(wide(&x.1, size)) }).collect();
+    let values = w.iter().sum::<f32>() + 6.0 * (w.len().max(1) - 1) as f32;
+    let label = if name.is_empty() { 0.0 } else { wide(&name, small) };
+    let paint = |ui: &mut Ui, mut r: Rect, left: bool| {
+        for (n, (cell, w)) in cells.iter().zip(&w).enumerate() {
+            let (s, _, col) = cell;
+            r.cut_left(if n > 0 { 6.0 } else { 0.0 });
+            let q = r.cut_left(*w);
+            let weight = if *col == Some(c.dim) { 400 } else { 600 };
+            // Below a name they begin with it.
+            let put = if left && n == 0 { Ui::text } else { Ui::right };
+            if more(cell) {
+                let q = if left && n == 0 { rect(q.x, q.y, q.w + 5.0, q.h) } else { rect(q.x - 5.0, q.y, q.w + 5.0, q.h) };
+                put(ui, s, q, size - 1.0, weight, col.unwrap_or(c.text));
+            } else {
+                put(ui, s, q, size, weight, col.unwrap_or(c.text));
+            }
+        }
+    };
+    if style == Style::Stacked && label > 0.0 && !cells.is_empty() {
+        f.add(label.max(values), |ui, r| {
+            ui.text(&name, rect(r.x, r.cy() - 15.0, r.w, 13.0), small, 600, ink);
+            paint(ui, rect(r.x, r.cy() - 3.0, r.w, 18.0), true);
+        });
+        return;
+    }
+    if label > 0.0 {
+        f.add(label, |ui, r| ui.text(&name, r, small, 600, ink));
+        f.gap(if cells.is_empty() { 0.0 } else { 7.0 });
+    }
+    f.add(values, |ui, r| paint(ui, r, false));
+}
+
 /// One widget. Each piece keeps its distance from the one before it.
 pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
+    if let Some(s) = w.style() {
+        return quiet(f, st, w, s);
+    }
     let mut c = f.c;
     if let Some(own) = w.tint() {
         c.accent = own;
@@ -556,6 +690,11 @@ pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
                 space!(7.0);
                 f.sized(&percent(v), "88%", 13.0, 600, c.text);
             }
+            if let (true, Some(r)) = (on(Piece::Detail), sensed(st, w)) {
+                space!(6.0);
+                let (t, wide) = r.text();
+                f.sized(&t, &wide, 12.5, 400, stands_out(&c, r.value, w.limit().filter(|_| r.unit == "°C"), 10.0).unwrap_or(c.dim));
+            }
             if on(Piece::Chart) {
                 space!(8.0);
                 let h: Vec<f32> = st.cpu.iter().copied().collect();
@@ -574,12 +713,8 @@ pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
             if on(Piece::Value) {
                 space!(7.0);
                 let (t, wide) = r.map_or(("–".into(), "88".into()), |r| r.text());
-                let hot = r.filter(|r| r.unit == "°C").map_or(0.0, |r| r.value);
-                let col = match hot {
-                    95.0.. => c.bad,
-                    85.0.. => c.warn,
-                    _ => w.tint().unwrap_or(c.text),
-                };
+                let hot = r.filter(|r| r.unit == "°C").and_then(|r| stands_out(&c, r.value, w.limit(), 10.0));
+                let col = hot.or(w.tint()).unwrap_or(c.text);
                 f.sized(&t, &wide, 13.0, 600, col);
             }
             if on(Piece::Chart) {
@@ -1139,6 +1274,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_group_stays_as_wide_whatever_it_reads() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let reading = |v: f32| vec![smooth_core::sensors::Reading { name: "CPU temperature".into(), value: v, unit: "°C".into() }];
+        for style in [Style::Line, Style::Stacked, Style::Plate] {
+            let mut w = Widget::new(W::Cpu);
+            w.style = Some(style);
+            let mut wide = vec![];
+            for (load, heat) in [(0.04, 9.0), (0.57, 61.0), (1.0, 104.0)] {
+                (st.stats.cpu, st.sensors) = (load, reading(heat));
+                wide.push(width(&st, &sh, &w));
+            }
+            assert!(wide.iter().all(|x| *x == wide[0]), "{style:?} {wide:?}");
+            // Without the sensor there is no hole where it was.
+            st.sensors.clear();
+            assert!(width(&st, &sh, &w) < wide[0]);
+            assert_eq!(cells(&st, &w).1.len(), 1);
+        }
+    }
+    #[test]
+    fn a_value_stands_out_from_its_limit_on() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        (st.stats.mem_total, st.stats.mem_used) = (100, 91);
+        let mut w = Widget::new(W::Memory);
+        w.style = Some(Style::Line);
+        let mut col = |alert| {
+            w.alert = alert;
+            cells(&st, &w).1[0].2
+        };
+        assert_eq!((col(None), col(Some(95.0)), col(Some(0.0)), col(Some(80.0))), (Some(st.pal.warn), None, None, Some(st.pal.bad)));
+    }
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

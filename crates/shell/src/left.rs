@@ -111,6 +111,14 @@ impl App {
                 did = Some(tr("Readings of your overlay were added").into());
                 self.pick_widget(None);
             }
+            Edit::Group(style) => {
+                did = Some(tr("The look of the readings was changed").into());
+                match style {
+                    Some(s) => self.st.left.group(s),
+                    None => self.st.left.ungroup(),
+                }
+                self.pick_widget(None);
+            }
             Edit::Remove(i) if i < n => {
                 did = Some(tr("{} was removed").replace("{}", &name(i)));
                 v.remove(i);

@@ -228,6 +228,15 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
+        "The look of the readings was changed",
+        "Stands out",
+        "from {}",
+        "Computer readings",
+        "As one quiet group",
+        "Each by itself",
+        "One line",
+        "Names above",
+        "On a plate",
         "Clear all",
         "The file was changed by another program",
         "The left island has changed",

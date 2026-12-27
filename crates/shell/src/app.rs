@@ -630,7 +630,7 @@ impl App {
                     disk_activity: disk_bar && self.st.left.widgets.iter().any(|w| w.what == Some(DiskShows::Activity)),
                     perf: widget == Some(Island::Performance),
                     gpu: bar && self.st.has(Kind::Gpu),
-                    sensors: bar && self.st.has(Kind::Sensor) || self.choosing(),
+                    sensors: bar && self.st.left.widgets.iter().any(|w| w.senses()) || self.choosing(),
                 };
                 let _ = self.to.stats.send(ask);
             }

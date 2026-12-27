@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.5
+
+### New
+
+- Processor, graphics card, memory and disk can be one quiet group on the left island, in words and numbers only, like the performance overlay of Steam. In three looks, under Settings → Left island → Computer readings.
+- The processor can have its temperature beside its load.
+- You choose from where on a temperature, the memory or the disk stands out in colour, or that it never does.
+
 ## 2026.12.4
 
 ### New

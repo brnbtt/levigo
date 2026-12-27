@@ -20,6 +20,11 @@ words!(
     Piece { Icon, Label, Value, Detail, Chart }
 );
 
+words!(
+    /// How the readings of the computer look when they are to read as one quiet group. Neighbours with the same style belong together.
+    Style { Line, Stacked, Plate }
+);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Widget {
     #[serde(rename = "type")]
@@ -57,6 +62,11 @@ pub struct Widget {
     pub open: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
+    /// From where on the value stands out: degrees, or per cent of the memory or the disk. 0: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<f32>,
     /// What this version does not know is written back as it was.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
@@ -67,7 +77,8 @@ impl Kind {
     pub fn pieces(self) -> &'static [Piece] {
         use Piece::*;
         match self {
-            Kind::Cpu | Kind::Sensor => &[Icon, Label, Value, Chart],
+            Kind::Cpu => &[Icon, Label, Value, Detail, Chart],
+            Kind::Sensor => &[Icon, Label, Value, Chart],
             Kind::Gpu | Kind::Memory | Kind::Disk | Kind::Weather | Kind::Clock => &[Icon, Label, Value, Detail],
             Kind::Network => &[Icon, Value, Chart],
             Kind::File => &[Icon, Label, Value],
@@ -88,6 +99,10 @@ impl Kind {
     /// One of these is all there can be: what the pill has to say.
     pub fn once(self) -> bool {
         matches!(self, Kind::Media)
+    }
+    /// It can be part of a quiet group.
+    pub fn groups(self) -> bool {
+        matches!(self, Kind::Cpu | Kind::Gpu | Kind::Memory | Kind::Disk | Kind::Sensor)
     }
     /// It reads the load of the computer.
     pub fn measured(self) -> bool {
@@ -111,15 +126,52 @@ impl Widget {
             path: String::new(),
             open: String::new(),
             width: None,
+            style: None,
+            alert: None,
             rest: Map::new(),
         }
     }
     pub fn shows(&self, p: Piece) -> bool {
-        self.show.as_deref().unwrap_or(self.kind.usual()).contains(&p)
+        self.pieces().contains(&p) && self.show.as_deref().unwrap_or(self.usual()).contains(&p)
+    }
+    /// Its style, if this kind has any.
+    pub fn style(&self) -> Option<Style> {
+        self.style.filter(|_| self.kind.groups())
+    }
+    /// A group is words and numbers only.
+    pub fn pieces(&self) -> &'static [Piece] {
+        use Piece::*;
+        match self.kind {
+            Kind::Sensor if self.style().is_some() => &[Label, Value],
+            _ if self.style().is_some() => &[Label, Value, Detail],
+            k => k.pieces(),
+        }
+    }
+    fn usual(&self) -> &'static [Piece] {
+        use Piece::*;
+        match self.kind {
+            Kind::Memory | Kind::Sensor if self.style().is_some() => &[Label, Value],
+            _ if self.style().is_some() => &[Label, Value, Detail],
+            k => k.usual(),
+        }
+    }
+    /// It needs what others measure.
+    pub fn senses(&self) -> bool {
+        self.kind == Kind::Sensor || self.kind == Kind::Cpu && self.shows(Piece::Detail)
+    }
+    /// From where on its value stands out.
+    pub fn limit(&self) -> Option<f32> {
+        match (self.alert, self.kind) {
+            (Some(v), _) => Some(v).filter(|v| *v > 0.0),
+            (None, Kind::Cpu | Kind::Sensor) => Some(85.0),
+            (None, Kind::Gpu) => self.style().map(|_| 85.0),
+            (None, Kind::Memory | Kind::Disk) => self.style().map(|_| 90.0),
+            _ => None,
+        }
     }
     /// Show a piece or not. The last one stays: with nothing left there would be nothing to click either.
     pub fn flip(&mut self, p: Piece) {
-        let mut v: Vec<Piece> = self.kind.pieces().iter().copied().filter(|x| self.shows(*x)).collect();
+        let mut v: Vec<Piece> = self.pieces().iter().copied().filter(|x| self.shows(*x)).collect();
         if v.contains(&p) {
             v.retain(|x| *x != p);
         } else {
@@ -145,6 +197,7 @@ impl Widget {
         cut(&mut self.label, 24);
         cut(&mut self.text, 60);
         self.width = self.width.filter(|w| w.is_finite()).map(|w| w.clamp(2.0, 200.0));
+        self.alert = self.alert.filter(|a| a.is_finite()).map(|a| a.clamp(0.0, 200.0));
         self.zone = self.zone.filter(|z| z.is_finite()).map(|z| z.clamp(-12.0, 14.0));
         if self.tint().is_none() {
             self.color.clear();
@@ -203,6 +256,46 @@ impl Layout {
         let mut m = self.rest.clone();
         m.insert("widgets".into(), Value::Array(list));
         serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default() + "\n"
+    }
+    /// The processor, the graphics card, the memory and the disk as one group, where the first of them was. What says the same goes.
+    pub fn group(&mut self, style: Style) {
+        // They stand together already, so only the look changes.
+        if self.style().is_some() {
+            self.widgets.iter_mut().filter(|w| w.style().is_some()).for_each(|w| w.style = Some(style));
+            return;
+        }
+        const ORDER: [Kind; 4] = [Kind::Cpu, Kind::Gpu, Kind::Memory, Kind::Disk];
+        let same = |w: &Widget| {
+            let n = w.sensor().to_lowercase();
+            w.kind == Kind::Sensor && (n == "cpu temperature" || n == "cpu usage" || n.starts_with("gpu") && (n.ends_with(" temperature") || n.ends_with(" usage") && !n.contains("memory")))
+        };
+        let ours = |w: &Widget| ORDER.contains(&w.kind) || same(w);
+        let at = self.widgets.iter().position(ours).unwrap_or(0);
+        let mut all = vec![];
+        for k in ORDER {
+            let mut have: Vec<Widget> = self.widgets.iter().filter(|w| w.kind == k).cloned().collect();
+            if have.is_empty() {
+                have.push(Widget::new(k));
+            }
+            for mut w in have {
+                (w.style, w.show) = (Some(style), None);
+                all.push(w);
+            }
+        }
+        self.widgets.retain(|w| !ours(w));
+        if self.widgets.get(at).is_some_and(|w| !matches!(w.kind, Kind::Divider | Kind::Space | Kind::Media)) {
+            all.push(Widget::new(Kind::Divider));
+        }
+        self.widgets.splice(at..at, all);
+    }
+    /// The style of the first widget that has one.
+    pub fn style(&self) -> Option<Style> {
+        self.widgets.iter().find_map(Widget::style)
+    }
+    pub fn ungroup(&mut self) {
+        for w in self.widgets.iter_mut().filter(|w| w.style().is_some()) {
+            (w.style, w.show) = (None, None);
+        }
     }
     /// What was on the bar before there was such a file.
     pub fn before(bar: &Bar) -> Layout {
@@ -289,6 +382,37 @@ mod tests {
         w.flip(Piece::Label);
         w.flip(Piece::Icon);
         assert_eq!(w.show, Some(vec![Piece::Label]));
+    }
+    #[test]
+    fn readings_become_one_group() {
+        let mut l = Layout::parse(
+            r#"[{"type":"clock"},{"type":"cpu","show":["icon"]},{"type":"sensor","show":["value"]},{"type":"gpu","card":"RTX"},{"type":"disk","label":"SSD"},{"type":"weather"},{"type":"sensor","sensor":"GPU1 power"},{"type":"media"}]"#,
+        )
+        .unwrap();
+        l.group(Style::Line);
+        use Kind::*;
+        assert_eq!(l.widgets.iter().map(|w| w.kind).collect::<Vec<_>>(), [Clock, Cpu, Gpu, Memory, Disk, Divider, Weather, Sensor, Media]);
+        assert_eq!((l.widgets[2].card.as_str(), l.widgets[4].label.as_str(), l.widgets[1].shows(Piece::Detail), l.widgets[1].shows(Piece::Icon)), ("RTX", "SSD", true, false));
+        // Once more changes nothing.
+        let before = l.clone();
+        l.group(Style::Line);
+        assert_eq!(l, before);
+        assert_eq!(Layout::parse(&l.text()).unwrap(), l);
+        // What was chosen for one of them stays with another look.
+        l.widgets[1].show = Some(vec![Piece::Value]);
+        l.group(Style::Stacked);
+        assert_eq!((l.style(), l.widgets[1].shows(Piece::Label)), (Some(Style::Stacked), false));
+        l.ungroup();
+        assert_eq!((l.style(), l.widgets[1].shows(Piece::Chart)), (None, true));
+    }
+    #[test]
+    fn what_stands_out_is_up_to_the_user() {
+        let w = |t: &str| Layout::parse(&format!("[{t}]")).unwrap().widgets.remove(0);
+        assert_eq!(w(r#"{"type":"cpu","style":"line"}"#).limit(), Some(85.0));
+        assert_eq!(w(r#"{"type":"cpu","style":"line","alert":70}"#).limit(), Some(70.0));
+        assert_eq!(w(r#"{"type":"disk","style":"line","alert":0}"#).limit(), None);
+        // As they always were.
+        assert_eq!((w(r#"{"type":"memory"}"#).limit(), w(r#"{"type":"cpu"}"#).senses(), w(r#"{"type":"weather","style":"line"}"#).style()), (None, false, None));
     }
     #[test]
     fn reads_time_zones() {

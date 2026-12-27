@@ -10,7 +10,7 @@ use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
-use smooth_core::widgets::{Kind as W, Piece, Widget};
+use smooth_core::widgets::{Kind as W, Piece, Style, Widget};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -385,8 +385,13 @@ impl List<'_, '_, '_> {
     }
     /// How high the part below is.
     fn about(&self, w: &Widget) -> f32 {
-        let rows =
-            !w.kind.pieces().is_empty() as u8 + own_colour(w.kind) as u8 + named(w.kind) as u8 + content(w.kind).is_some() as u8 + choices(self.ui.st, w).is_some() as u8 + (w.kind == W::Disk) as u8;
+        let rows = !w.pieces().is_empty() as u8
+            + warns(w) as u8
+            + own_colour(w.kind) as u8
+            + named(w.kind) as u8
+            + content(w.kind).is_some() as u8
+            + choices(self.ui.st, w).is_some() as u8
+            + (w.kind == W::Disk) as u8;
         let sensors = if w.kind == W::Sensor { self.sensors(w, self.a.w - 32.0).1 } else { 0.0 };
         // Without anything to set it says so.
         8.0 + rows.max(1) as f32 * 42.0 + sensors
@@ -414,9 +419,9 @@ impl List<'_, '_, '_> {
             ui.text(title, r.cut_left(120.0), 12.5, 400, c.dim);
             r
         };
-        if !w.kind.pieces().is_empty() {
+        if !w.pieces().is_empty() {
             let mut r = line(self.ui, tr("Shows"));
-            for p in w.kind.pieces().iter().copied() {
+            for p in w.pieces().iter().copied() {
                 let (name, on) = (piece(p), w.shows(p));
                 let width = self.ui.p.measure(name, 12.5, 600) + 26.0;
                 let b = r.cut_left(width).center(width, 30.0);
@@ -445,6 +450,26 @@ impl List<'_, '_, '_> {
         if let Some((title, hint)) = content(w.kind) {
             let r = line(self.ui, title);
             self.ui.field(rect(r.x, r.cy() - 16.0, r.w, 32.0), Field::Content, hint, None, 13.0);
+        }
+        if warns(w) {
+            let r = line(self.ui, tr("Stands out"));
+            let heat = !matches!(w.kind, W::Memory | W::Disk);
+            let now = w.limit().unwrap_or(0.0);
+            let mut steps = if heat { vec![0.0, 70.0, 80.0, 85.0, 90.0] } else { vec![0.0, 70.0, 80.0, 90.0, 95.0] };
+            // One that was written into the file.
+            if !steps.contains(&now) {
+                steps.push(now);
+                steps.sort_by(f32::total_cmp);
+            }
+            let items: Vec<(String, bool, Act)> = steps
+                .into_iter()
+                .map(|v| {
+                    let name = if v == 0.0 { tr("Never").to_string() } else { tr("from {}").replace("{}", &if heat { format!("{v} °C") } else { format!("{v} %") }) };
+                    (name, v == now, change(Rc::new(move |w: &mut Widget| w.alert = Some(v))))
+                })
+                .collect();
+            let wide = (items.len() as f32 * 88.0).min(r.w);
+            self.ui.segments(rect(r.x, r.cy() - 16.0, wide, 32.0), &items);
         }
         if own_colour(w.kind) {
             let r = line(self.ui, tr("Colour"));
@@ -614,6 +639,17 @@ fn piece(p: Piece) -> &'static str {
 }
 fn own_colour(k: W) -> bool {
     matches!(k, W::Cpu | W::Gpu | W::Memory | W::Disk | W::Network | W::Text | W::File | W::Sensor)
+}
+/// A value of it can take a colour when it is high.
+fn warns(w: &Widget) -> bool {
+    match w.kind {
+        W::Sensor => w.sensor().to_lowercase().contains("temp"),
+        W::Cpu => w.senses(),
+        W::Gpu => w.style().is_some() && w.shows(Piece::Detail),
+        W::Memory => w.style().is_some(),
+        W::Disk => w.style().is_some() && w.what != Some(DiskShows::Activity),
+        _ => false,
+    }
 }
 fn named(k: W) -> bool {
     k.pieces().contains(&Piece::Label)
@@ -800,6 +836,13 @@ fn rows(l: &mut List, p: Page) {
             if st.left.widgets.is_empty() {
                 l.note(tr("There is nothing here yet. Notifications, timers and the volume appear there all the same, for as long as they last."));
             }
+            let now = st.left.style();
+            let one = |name: &str, s: Option<Style>| (name.to_string(), now == s, Act::Left(Edit::Group(s)));
+            l.with(g::CPU).choose(
+                tr("Computer readings"),
+                tr("As one quiet group"),
+                &[one(tr("Each by itself"), None), one(tr("One line"), Some(Style::Line)), one(tr("Names above"), Some(Style::Stacked)), one(tr("On a plate"), Some(Style::Plate))],
+            );
             l.section(tr("Add a widget"));
             l.gallery();
             if st.sensors.iter().any(|r| r.name != "Framerate" && r.name != "Frametime") {
