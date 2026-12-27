@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{in_the_corner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -41,7 +41,7 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(_)) && self.panel().is_some() {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -56,11 +56,18 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (!in_the_corner(&w)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.close(true),
+            Act::Start => {
+                self.close(false);
+                if !taskbar::toggle_start() {
+                    self.say(tr("Start"), tr("That did not work"));
+                }
+            }
+            Act::VolumeMenu => self.volume_menu(at),
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -303,10 +310,22 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
-            Act::Mixer => {
-                self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
-                self.dirty |= topic::SOUND;
+            Act::Airplane(on) => {
+                self.st.net.airplane = on;
+                let _ = self.to.net.send(net::Cmd::Airplane(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Captions => {
+                self.st.captions = wins::toggle_captions();
+                self.dirty |= topic::VIEW;
+            }
+            Act::QuickPage(n) => {
+                self.st.quick_page = n;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Perf(p) => {
+                self.st.chosen = p;
+                self.dirty |= topic::VIEW;
             }
             Act::Mute => {
                 self.st.sound.muted ^= true;
@@ -398,7 +417,6 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -493,7 +511,19 @@ impl App {
         }
         self.dirty |= topic::NOTES;
     }
-    fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
+    /// Explorer opens it, at the point that was clicked. The bar stays below it, as with the menus of tray icons.
+    fn volume_menu(&mut self, at: At) {
+        let Some(screen) = self.screen(at.monitor) else { return };
+        let (input, x, y) = (screen.input, screen.m.x + (at.x * screen.scale).round() as i32, screen.m.y + (at.y * screen.scale).round() as i32);
+        if matches!(at.slot, Slot::Bar(_)) {
+            self.close(false);
+        }
+        match tray::volume_menu(x, y) {
+            Some((window, pid)) => self.begin_tray_menu(input, window, pid),
+            None => self.act(Act::Url("ms-settings:sound".into()), at),
+        }
+    }
+    pub fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);

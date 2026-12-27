@@ -138,7 +138,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -465,6 +465,7 @@ impl App {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                        Act::Tray(i) => self.tray_icon(i, at, smooth_platform::tray::Click::Middle),
                         _ => {}
                     },
                 }
@@ -594,12 +595,10 @@ impl App {
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        let mut bar = self.st.cfg.bar.clone();
+        bar.arrange(i, next);
+        if bar.islands() != self.st.cfg.bar.islands() {
+            self.set(|c| c.bar.order = bar.order);
         }
     }
 
@@ -607,8 +606,13 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        let what = self.screens[n].surface(slot).map(|s| s.what.clone());
+        if what == Some(What::Quick(Quick::Main)) {
+            let last = crate::views::quick::pages(&self.st) - 1;
+            let page = if delta < 0 { (self.st.quick_page + 1).min(last) } else { self.st.quick_page.saturating_sub(1) };
+            return self.act(Act::QuickPage(page), At { monitor: self.screens[n].m.id, slot, from: Rect::default(), x, y });
+        }
+        if what == Some(What::Island(Island::Pill)) {
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / 60;
@@ -876,7 +880,7 @@ impl App {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+        Some((n, slot?))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {
@@ -986,7 +990,7 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Overflow) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1025,10 +1029,10 @@ impl App {
 
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
-        let toggle = |a: &mut App, w: What, any: bool| {
+        let toggle = |a: &mut App, w: What| {
             let here = a.here();
             let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
-            match answer(open, &w, here, any) {
+            match answer(open, &w, here) {
                 Answer::Close => a.close(true),
                 Answer::Open => a.open(w, Some(here), None),
                 Answer::Move => {
@@ -1041,11 +1045,11 @@ impl App {
             }
         };
         match k {
-            Key::Win => toggle(self, What::Start, true),
-            Key::Search => toggle(self, What::Start, false),
-            Key::Clips => toggle(self, What::Clips, false),
-            Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
-            Key::Quick => toggle(self, What::Quick(Quick::Main), false),
+            // Only when Windows did not hear of it.
+            Key::Win => self.act(Act::Start, self.keyboard()),
+            Key::Clips => toggle(self, What::Clips),
+            Key::Sound => toggle(self, What::Quick(Quick::Sound)),
+            Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
@@ -1053,12 +1057,12 @@ impl App {
                     self.open(What::Home, Some(self.here()), None);
                 } else {
                     self.st.tab = Tab::Notes;
-                    toggle(self, What::Home, false);
+                    toggle(self, What::Home);
                 }
             }
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                self.open(What::Overflow, Some(self.here()), None);
+                // The icons only have places once they have been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
@@ -1301,10 +1305,10 @@ enum Answer {
     /// What is open is on another screen than the pointer.
     Move,
 }
-/// `open`: the panel that is open and its screen. `any`: the key closes every panel, not only its own.
-fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> Answer {
+/// `open`: the panel that is open and its screen.
+fn answer(open: Option<(&What, isize)>, key: &What, here: isize) -> Answer {
     match open {
-        Some((w, _)) if !any && w != key => Answer::Open,
+        Some((w, _)) if w != key => Answer::Open,
         Some((_, screen)) if screen == here => Answer::Close,
         Some(_) => Answer::Move,
         None => Answer::Open,
@@ -1336,15 +1340,11 @@ mod tests {
 
     #[test]
     fn a_key_opens_its_panel_where_the_pointer_is() {
-        let (start, home, clips) = (What::Start, What::Home, What::Clips);
-        assert_eq!(answer(None, &start, 1, true), Answer::Open);
-        assert_eq!(answer(Some((&start, 1)), &start, 1, true), Answer::Close);
-        assert_eq!(answer(Some((&start, 1)), &start, 2, true), Answer::Move);
-        // The Windows key closes whatever is open, but only on its own screen.
-        assert_eq!(answer(Some((&home, 1)), &start, 1, true), Answer::Close);
-        assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
-        assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
-        assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+        let (home, clips) = (What::Home, What::Clips);
+        assert_eq!(answer(None, &clips, 1), Answer::Open);
+        assert_eq!(answer(Some((&clips, 1)), &clips, 1), Answer::Close);
+        assert_eq!(answer(Some((&home, 1)), &clips, 1), Answer::Open);
+        assert_eq!(answer(Some((&clips, 1)), &clips, 2), Answer::Move);
     }
 
     #[test]

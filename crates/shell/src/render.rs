@@ -157,7 +157,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -180,12 +180,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             match name {
                 "tray-bar" => {
-                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Disk, Island::Cpu, Island::Memory, Island::Tray, Island::Status];
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
                 }
-                "tray-quick" => What::Quick(Quick::Main),
+                "tray" => What::Overflow,
                 _ => What::Quick(Quick::Tray),
             }
         }
@@ -194,12 +194,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Wifi)
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
-        "mixer" | "mixer-empty" => {
-            st.mixer = true;
-            if name == "mixer-empty" {
-                st.sound.sessions.clear();
-            }
+        "quick-more" => {
+            st.quick_page = 1;
             What::Quick(Quick::Main)
+        }
+        "perf" | "perf-memory" | "perf-disk" | "perf-net" | "perf-gpu0" | "perf-gpu1" => {
+            st.chosen = match name {
+                "perf-memory" => Perf::Memory,
+                "perf-disk" => Perf::Disk(0),
+                "perf-net" => Perf::Network,
+                "perf-gpu0" => Perf::Gpu(0),
+                "perf-gpu1" => Perf::Gpu(1),
+                _ => Perf::Cpu,
+            };
+            measure(st);
+            What::Widget(Island::Performance)
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
@@ -241,6 +250,86 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// A computer that has had something to do for a while.
+fn measure(st: &mut State) {
+    use os::perf::*;
+    const GB: u64 = 1 << 30;
+    let engines = |a: f32, b: f32| [("3D", a), ("Copy", b), ("Video Encode", 0.0), ("Video Decode", b * 2.0)].map(|e| (e.0.to_string(), e.1)).to_vec();
+    let mut d = Detail {
+        cpu: Cpu {
+            name: "Processor with a long name, 24 cores".into(),
+            mhz: Some(5091),
+            base_mhz: Some(3200),
+            sockets: 1,
+            cores: 24,
+            cache: [2_228_224, 32 << 20, 36 << 20],
+            virtualization: Some(true),
+            processes: 444,
+            threads: 7521,
+            handles: 202_722,
+            uptime: 197_638,
+            ..Default::default()
+        },
+        memory: Memory {
+            used: 18 * GB,
+            total: 32 * GB,
+            committed: 30 * GB,
+            commit_limit: 68 * GB,
+            cached: 6 * GB,
+            paged: GB,
+            nonpaged: GB,
+            modules: Some(Modules { speed: Some(3200), used: 2, slots: 4 }),
+            reserved: Some(240 << 20),
+        },
+        drives: vec![Drive { letters: "C:".into(), model: "Drive 970".into(), kind: "SSD (NVMe)".into(), response: Some(0.3), capacity: Some(1863 * GB), ..Default::default() }],
+        net: Some(Link {
+            name: "Ethernet".into(),
+            adapter: "Ethernet Controller I225-V".into(),
+            speed: Some(1_000_000_000),
+            v4: Some("192.0.2.10".into()),
+            v6: Some("2001:db8:f50e:6f4d:2741:f195:d2c9:1bc7".into()),
+            ..Default::default()
+        }),
+        gpus: vec![
+            Gpu {
+                name: "Built-in Graphics 770".into(),
+                dedicated: 128 << 20,
+                shared: 16 * GB,
+                dedicated_used: Some(0),
+                shared_used: Some(GB / 2),
+                driver: Some("32.0.101.7085".into()),
+                ..Default::default()
+            },
+            Gpu {
+                name: "Graphics Card 4080 SUPER".into(),
+                dedicated: 16 * GB,
+                shared: 16 * GB,
+                dedicated_used: Some(4 * GB),
+                shared_used: Some(GB / 8),
+                temperature: Some(41.8),
+                driver: Some("32.0.16.2147".into()),
+                ..Default::default()
+            },
+        ],
+    };
+    for i in 0..45 {
+        let wave = |k: f32| (0.5 + 0.5 * (i as f32 * k).sin()) * 0.6;
+        d.cpu.each = (0..32).map(|n| wave(0.2 + n as f32 * 0.07) * if n % 3 == 0 { 1.2 } else { 0.4 }).collect();
+        d.cpu.load = d.cpu.each.iter().sum::<f32>() / 32.0;
+        d.memory.used = 18 * GB + (wave(0.1) * GB as f32) as u64;
+        (d.drives[0].busy, d.drives[0].read, d.drives[0].write) = (wave(0.7) * 0.3, wave(0.4) as f64 * 9e6, wave(0.9) as f64 * 4e6);
+        if let Some(n) = &mut d.net {
+            (n.down, n.up) = (wave(0.3) as f64 * 2e6, wave(0.5) as f64 * 3e5);
+        }
+        for (g, k) in d.gpus.iter_mut().zip([0.05, 0.9]) {
+            g.engines = engines(wave(0.3) * k, 0.1 * k);
+            g.load = g.engines.iter().map(|e| e.1).reduce(f32::max);
+        }
+        views::perf::trace(&mut st.traces, &d);
+    }
+    st.perf = Some(Box::new(d));
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -601,6 +690,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wifi: Some(true),
         scanning: false,
         bluetooth: Some(true),
+        airplane: false,
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
@@ -616,10 +706,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
-    st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
-        .iter()
-        .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
-        .collect();
     let utc = os::util::now();
     let note = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {
         id,

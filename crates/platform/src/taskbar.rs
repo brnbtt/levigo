@@ -46,6 +46,15 @@ const SHOW_DESKTOP: usize = 407;
 fn command(bar: HWND, id: usize) -> bool {
     unsafe { PostMessageW(Some(bar), WM_COMMAND, WPARAM(id), LPARAM(0)).is_ok() }
 }
+/// Open or close Start the way Explorer's own button does, so whoever has taken the place of its menu is asked too.
+pub fn toggle_start() -> bool {
+    let Some(bar) = explorer_bars().first().copied() else { return false };
+    unsafe {
+        // The click was ours, and Start needs the keyboard.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        PostMessageW(Some(bar), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0)).is_ok()
+    }
+}
 /// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))

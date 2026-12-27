@@ -105,6 +105,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// Memory, processor and disk together. Only on the bar, never in the settings: they keep the three.
+    Performance,
 }
 
 impl Island {
@@ -126,6 +128,14 @@ impl Island {
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
+    }
+    /// The island of the bar this one is part of. The pill, the clock and the tray icons share one, called after the pill.
+    pub fn shared(self) -> Island {
+        match self {
+            Island::Status | Island::Tray => Island::Pill,
+            Island::Memory | Island::Cpu | Island::Disk => Island::Performance,
+            i => i,
+        }
     }
 }
 
@@ -209,6 +219,29 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// What is on the bar, from left to right. The shared island is where the clock is; the settings may have the pill elsewhere.
+    pub fn islands(&self) -> Vec<Island> {
+        let mut out = vec![];
+        for i in self.order.iter().filter(|i| !matches!(i, Island::Pill | Island::Tray)) {
+            if !out.contains(&i.shared()) {
+                out.push(i.shared());
+            }
+        }
+        out
+    }
+    /// The parts of the performance island, in the order of the settings.
+    pub fn measured(&self) -> impl Iterator<Item = Island> + '_ {
+        self.order.iter().copied().filter(|i| i.shared() == Island::Performance)
+    }
+    /// Move an island of the bar in front of another one, or to the end.
+    pub fn arrange(&mut self, who: Island, before: Option<Island>) {
+        // What says where a shared island is.
+        let stands = |i: Island, of: Island| i.shared() == of && !matches!(i, Island::Pill | Island::Tray);
+        let (moved, mut rest): (Vec<_>, Vec<_>) = self.order.iter().partition(|i| stands(**i, who));
+        let at = before.and_then(|b| rest.iter().position(|i| stands(*i, b))).unwrap_or(rest.len());
+        rest.splice(at..at, moved);
+        self.order = rest;
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -449,7 +482,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.order.retain(|i| *i != Island::Performance && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -519,6 +552,28 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn islands_that_belong_together_share_one() {
+        use Island::*;
+        let mut b = Bar { order: vec![Pill, Apps, Disk, Cpu, Memory, Tray, Status], ..Default::default() };
+        assert_eq!(b.islands(), [Apps, Performance, Pill], "the home panel is where the clock is");
+        assert_eq!(b.measured().collect::<Vec<_>>(), [Disk, Cpu, Memory]);
+        // Dragging moves all of it, and the settings still know the parts.
+        b.arrange(Performance, Some(Apps));
+        assert_eq!((b.islands(), b.order.clone()), (vec![Performance, Apps, Pill], vec![Pill, Disk, Cpu, Memory, Apps, Tray, Status]));
+        b.arrange(Pill, Some(Performance));
+        assert_eq!(b.islands(), [Pill, Performance, Apps]);
+        b.arrange(Pill, None);
+        assert_eq!(b.islands(), [Performance, Apps, Pill]);
+        let mut parts = b.order.clone();
+        parts.sort();
+        assert_eq!(parts, [Status, Pill, Apps, Memory, Cpu, Disk, Tray]);
+        // Apart in the settings, they still are one, at the place of the first.
+        b.order = vec![Cpu, Apps, Memory, Status, Pill];
+        assert_eq!(b.islands(), [Performance, Apps, Pill]);
+        b.order.retain(|i| i.shared() != Performance);
+        assert_eq!(b.islands(), [Apps, Pill]);
     }
     #[test]
     fn languages_round_trip() {

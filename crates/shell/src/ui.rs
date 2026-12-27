@@ -8,6 +8,12 @@ use std::rc::Rc;
 
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
+    pub const AIRPLANE: char = '\u{E709}';
+    pub const CAPTIONS: char = '\u{E7F0}';
+    pub const HOTSPOT: char = '\u{E88A}';
+    pub const SHARE: char = '\u{F3E2}';
+    pub const PROJECT: char = '\u{EBC6}';
+    pub const MIXER: char = '\u{F4C3}';
     pub const SETTINGS: char = '\u{E713}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
@@ -56,7 +62,6 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
-    pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PERSON: char = '\u{E77B}';
@@ -68,7 +73,6 @@ pub mod g {
     pub const PICTURE: char = '\u{E8B9}';
     pub const TEXT: char = '\u{E8D2}';
     pub const MORE: char = '\u{E712}';
-    pub const LEAF: char = '\u{EC0A}';
     pub const SPEED: char = '\u{EC4A}';
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
@@ -139,7 +143,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
-    /// The mark of Start.
+    /// The logo of Windows on the button for Start.
     Mark,
 }
 impl PartialEq for Drawn {
@@ -405,12 +409,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
+        // Four panes, lit from the upper left, as on the taskbar of Windows 11.
         Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+            let (gap, size) = (r.h * 0.05, r.h * 0.88);
+            let s = (size - gap) / 2.0;
+            let (x, y) = (r.cx() - size / 2.0, r.cy() - size / 2.0);
+            let tones = [(0x6adcfa, 0x3cc0f5), (0x43c5f6, 0x1ba3ec), (0x3fbdf4, 0x1996e6), (0x25a7ee, 0x0a78d4)];
+            for (i, (top, bottom)) in tones.into_iter().enumerate() {
+                let q = rect(x + (i % 2) as f32 * (s + gap), y + (i / 2) as f32 * (s + gap), s, s);
+                p.fill_gradient(q, r.h * 0.03, &[(0.0, smooth_core::color::rgb(top)), (1.0, smooth_core::color::rgb(bottom))], false);
             }
         }
     }

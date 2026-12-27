@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Personal build, from 0.6.0
+
+- The home panel, the pill, the tray icons and the clock share the island on the right, and panels open above it.
+- Quick settings are laid out like those of Windows 11.
+- The start button has the Windows logo and opens the Start menu of Windows or StartAllBack; so does the Windows key.
+- A right click on the volume icon opens the menu of Windows.
+- Tray icons are on the bar, with an arrow to the rest.
+- Disk, processor and memory are one island, with a performance panel that knows graphics cards too.
+- No updates from the original.
+
 ## 0.6.0
 
 ### New

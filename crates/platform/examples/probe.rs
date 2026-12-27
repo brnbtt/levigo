@@ -128,6 +128,22 @@ fn main() {
                     println!("{} uid={} hidden={} of windows={} picture={}", exe.rsplit('\\').next().unwrap_or(""), i.uid, i.hidden, i.of_windows(), i.image.is_some());
                 }
             }
+            // The menu of Windows for the volume, near the corner of the first screen.
+            "volume-menu" => {
+                let m = util::monitors()[0].clone();
+                println!("{:?}", tray::volume_menu(m.x + m.w - 300, m.y + m.h - 100));
+            }
+            "radios" => println!("on: {:?}", net::radios_on()),
+            "start" => println!("{}", taskbar::toggle_start()),
+            "perf" => {
+                let mut s = perf::Sampler::new();
+                for _ in 0..3 {
+                    let t = Instant::now();
+                    let d = s.sample();
+                    println!("{d:#?}\nin {:?}", t.elapsed());
+                    wait(1000);
+                }
+            }
             "wall" => {
                 let p = wallpaper::current(100, 100);
                 if let wallpaper::Picture::File(f) = &p {

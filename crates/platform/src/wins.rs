@@ -173,6 +173,23 @@ pub fn icon(h: isize) -> Option<Pixels> {
     own.or_else(|| [GCLP_HICON, GCLP_HICONSM].into_iter().find_map(|i| read(of_class(i)))).map(image::trim)
 }
 
+/// The window of Live captions, while they are on.
+fn captions_window() -> Option<HWND> {
+    unsafe { FindWindowW(w!("LiveCaptionsDesktopWindow"), None).ok() }
+}
+pub fn captions() -> bool {
+    captions_window().is_some()
+}
+/// Switch Live captions of Windows on or off. Returns what they are going to be.
+pub fn toggle_captions() -> bool {
+    match captions_window() {
+        Some(h) => {
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            false
+        }
+        None => crate::util::run("LiveCaptions.exe", "", false),
+    }
+}
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }

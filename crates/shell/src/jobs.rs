@@ -34,7 +34,8 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats),
+    Perf(Box<os::perf::Detail>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -198,28 +199,34 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    /// Everything about the performance of the computer.
+    pub perf: bool,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Measures the computer when asked.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
+        let mut perf = None;
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
             let now = s.sample(ask.disks, ask.disk_activity);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
-                None => {
-                    s.clear_top();
-                    None
-                }
-            };
-            link.send(Msg::Stats(now, list));
+            link.send(Msg::Stats(now));
+            if ask.perf {
+                let p = perf.get_or_insert_with(|| {
+                    let p = os::perf::Sampler::new();
+                    // What is counted needs some time between the first two looks.
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    p
+                });
+                link.send(Msg::Perf(Box::new(p.sample())));
+            } else {
+                perf = None;
+            }
         }
     });
     tx

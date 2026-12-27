@@ -35,6 +35,8 @@ pub enum What {
     Update,
     Switcher,
     Quick(Quick),
+    /// The tray icons that are not on the bar.
+    Overflow,
     Widget(Island),
     Weather,
     /// The windows of one app.
@@ -55,6 +57,18 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+}
+
+/// What the performance panel shows in full.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Perf {
+    #[default]
+    Cpu,
+    Memory,
+    /// By its number.
+    Disk(u32),
+    Network,
+    Gpu(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +93,6 @@ pub enum Page {
     Look,
     Bar,
     Home,
-    Search,
     Alerts,
     Keys,
     Ai,
@@ -88,7 +101,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -154,6 +167,10 @@ pub enum Act {
     None,
     Open(What),
     Toggle(What),
+    /// The Start menu of Windows, or of whoever has taken its place.
+    Start,
+    /// The menu Windows has for its volume icon.
+    VolumeMenu,
     Close,
     App(String),
     Windows(String),
@@ -207,10 +224,13 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    Airplane(bool),
+    Captions,
+    QuickPage(u8),
+    Perf(Perf),
     Connect(String, bool),
     Disconnect,
     Output(String),
-    Mixer,
     Mute,
     MuteApp(String, bool),
     Mode(os::power::Mode),
@@ -226,8 +246,6 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     Claude(Claude),
-    /// Ask for a new version now.
-    LookForUpdate,
     Update,
     ColorPicker,
     Quit,
@@ -375,7 +393,6 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
-    pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
@@ -386,7 +403,10 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
-    pub top: Vec<os::stats::Process>,
+    /// Only while the performance panel is open, with the last minute of each of its lines.
+    pub perf: Option<Box<os::perf::Detail>>,
+    pub traces: HashMap<String, VecDeque<f32>>,
+    pub chosen: Perf,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -418,6 +438,10 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// Which of the pages of tiles in Quick settings.
+    pub quick_page: u8,
+    /// Live captions of Windows are on.
+    pub captions: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -465,7 +489,6 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
-            mixer: false,
             net: Default::default(),
             battery: None,
             screens: vec![],
@@ -475,7 +498,9 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
-            top: vec![],
+            perf: None,
+            traces: Default::default(),
+            chosen: Perf::Cpu,
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -501,6 +526,8 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            quick_page: 0,
+            captions: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -655,6 +682,14 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// The tray icons on the bar, in the order they were pinned.
+    pub fn tray_pinned(&self) -> impl Iterator<Item = usize> + '_ {
+        self.cfg.bar.tray_pins.iter().filter_map(|key| self.tray.iter().position(|t| t.available() && t.pin_key == *key))
+    }
+    /// The others, which wait behind the arrow.
+    pub fn tray_behind(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tray.iter().enumerate().filter(|(_, t)| t.available() && !self.cfg.bar.tray_pins.contains(&t.pin_key)).map(|t| t.0)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

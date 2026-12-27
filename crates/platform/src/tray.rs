@@ -11,6 +11,8 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleBaseNameW, GetModuleInformation, MODULEINFO};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -580,6 +582,56 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         }
     }
 }
+/// Explorer's own volume icon tells us about itself only when it changes, and then without its message. But it belongs to
+/// a window of `SndVolSSO.dll`, whose class is named after an address in there. These numbers are not documented by Microsoft.
+const VOLUME_CALLBACK: u32 = 0x460;
+const VOLUME_ID: u32 = 100;
+
+fn volume_window() -> Option<(HWND, u32)> {
+    let pid = window_pid(id(explorer()?));
+    let (from, to) = unsafe {
+        let p = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
+        let mut all = [HMODULE::default(); 1024];
+        let mut need = 0;
+        let ok = EnumProcessModules(p, all.as_mut_ptr(), size_of_val(&all) as u32, &mut need).is_ok();
+        let n = if ok { (need as usize / size_of::<HMODULE>()).min(all.len()) } else { 0 };
+        let found = all[..n].iter().find_map(|m| {
+            let mut name = [0u16; 64];
+            let len = GetModuleBaseNameW(p, Some(*m), &mut name) as usize;
+            let mut i = MODULEINFO::default();
+            (String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("SndVolSSO.dll") && GetModuleInformation(p, *m, &mut i, size_of::<MODULEINFO>() as u32).is_ok())
+                .then(|| (i.lpBaseOfDll as usize, i.lpBaseOfDll as usize + i.SizeOfImage as usize))
+        });
+        let _ = CloseHandle(p);
+        found?
+    };
+    let mut after = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, after, None, None) } {
+        if window_pid(id(h)) == pid {
+            let mut name = [0u16; 64];
+            let len = unsafe { GetClassNameW(h, &mut name) } as usize;
+            if atl_address(&String::from_utf16_lossy(&name[..len])).is_some_and(|a| (from..to).contains(&a)) {
+                return Some((h, pid));
+            }
+        }
+        after = Some(h);
+    }
+    None
+}
+/// `ATL:00007FFF40F8A050`: a class without a name of its own is called after its place in memory.
+fn atl_address(class: &str) -> Option<usize> {
+    usize::from_str_radix(class.strip_prefix("ATL:")?, 16).ok()
+}
+/// Open the menu Windows has for its volume icon at a point on screen. Returns the window it belongs to and its process.
+pub fn volume_menu(x: i32, y: i32) -> Option<(isize, u32)> {
+    let (h, pid) = volume_window()?;
+    let place = WPARAM(((y as u16 as usize) << 16) | x as u16 as usize);
+    let sent = unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(Some(h), VOLUME_CALLBACK, place, LPARAM(((VOLUME_ID << 16) | WM_CONTEXTMENU) as isize)).is_ok()
+    };
+    sent.then_some((id(h), pid))
+}
 fn window_pid(w: isize) -> u32 {
     crate::wins::pid(hwnd(w))
 }
@@ -606,6 +658,11 @@ mod tests {
             b[8 + 24 + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
         }
         b
+    }
+    #[test]
+    fn a_class_named_after_its_place() {
+        assert_eq!(atl_address("ATL:00007FFF40F8A050"), Some(0x7FFF_40F8_A050));
+        assert_eq!((atl_address("ATL:"), atl_address("Shell_TrayWnd"), atl_address("ATL:Volume")), (None, None, None));
     }
     #[test]
     fn life_of_an_icon() {

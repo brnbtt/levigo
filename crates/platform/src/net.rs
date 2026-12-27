@@ -10,6 +10,8 @@ use windows::Devices::Radios::*;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -39,6 +41,8 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// All radios are off together.
+    pub airplane: bool,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -57,6 +61,7 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    Airplane(bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -73,8 +78,31 @@ fn power(kind: RadioKind, on: bool) {
     }
 }
 
+/// Windows has no documented way to airplane mode. This is what its own switch uses.
+#[windows_core::interface("db3afbfb-08e6-46c6-aa70-bf9a34c30ab7")]
+unsafe trait IRadioManager: IUnknown {
+    unsafe fn is_supported(&self, state: *mut u32) -> HRESULT;
+    unsafe fn instances(&self, list: *mut *mut std::ffi::c_void) -> HRESULT;
+    unsafe fn state(&self, on: *mut i32, param: *mut i32, reason: *mut i32) -> HRESULT;
+    unsafe fn set_state(&self, on: i32) -> HRESULT;
+}
+fn radio_manager() -> Result<IRadioManager> {
+    const RADIO_MANAGER: GUID = GUID::from_u128(0x581333f6_28db_41be_bc7a_ff201f12f3f6);
+    unsafe { CoCreateInstance(&RADIO_MANAGER, None, CLSCTX_ALL) }
+}
+/// Whether the radios as a whole are on: the opposite of airplane mode.
+pub fn radios_on() -> Option<bool> {
+    let (mut on, mut a, mut b) = (0, 0, 0);
+    let m = radio_manager().ok()?;
+    unsafe { m.state(&mut on, &mut a, &mut b) }.is_ok().then_some(on != 0)
+}
+fn airplane(on: bool) -> bool {
+    radio_manager().is_ok_and(|m| unsafe { m.set_state(!on as i32) }.is_ok())
+}
+
 fn status(n: &mut Net) {
     (n.online, n.name, n.wireless, n.bars) = (false, String::new(), false, 0);
+    n.airplane = crate::util::reg_u32(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState", "") == Some(1);
     let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
     n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
@@ -365,6 +393,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::Airplane(on) => {
+                    if !airplane(on) {
+                        crate::util::open("ms-settings:network-airplanemode");
+                    }
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {

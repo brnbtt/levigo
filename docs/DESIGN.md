@@ -2,6 +2,23 @@
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
+## What this build changes
+
+This is a personal version. What differs from the original:
+
+- **One island in the corner.** `Island::Pill` is the shared island: what the pill has to say, then weather, tray icons, network, sound, battery and
+  the clock. It stands where the settings have `status`. Disk, processor and memory share `Island::Performance` in the same way. The settings file keeps
+  the names of the original (`Bar::islands` works out what is on the bar), so both versions can use the same one.
+- **Panels float** above what was pressed and the islands stay where they are. Home and Quick settings end where the corner island does.
+- **Start belongs to Windows**, or to a program that has taken its place, such as StartAllBack. The button sends Explorer's taskbar the command of its
+  own button (`taskbar::toggle_start`), and Win on its own is not touched. StartAllBack passes Start on to Windows 11 while `WinkeyFunction` in its
+  settings is 1, and shows its own menu at 0.
+- **The menu of the volume icon is that of Windows** (`tray::volume_menu`). Explorer's icon says nothing about its message, so its window is found by its
+  class, which is named after an address in `SndVolSSO.dll`, and the message is a number read from that file. If it is not found, the sound settings open.
+- **The performance panel** (`platform/perf.rs`, `views/perf.rs`) reads the counters of Windows once a second while it is open and lets go of them when it
+  closes. The temperature of a graphics card comes from the display driver through `D3DKMTQueryAdapterInfo`. What cannot be read is left out.
+- **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place.
+
 ## Rules
 
 1. **The taskbar can always be brought back.** Everything that touches it is written so that the program may die on the next line.
@@ -33,7 +50,7 @@ Each monitor has a pair of windows covering all of it:
 - the **input** window is invisible and has a region cut to the islands and panels, so clicks elsewhere reach whatever is below.
 
 One pair per screen, however many islands there are, is what makes a pill able to grow into a panel without any window being
-resized. With *Floating panels* enabled, the same pair draws the panel separately and leaves the islands in place.
+resized. The same pair draws the panels, separately from the islands.
 Neither window ever takes part in Alt+Tab, Win+Tab or “show desktop”.
 
 Above the painted content come live window pictures from the window manager (`compose/thumbs.rs`).
@@ -118,10 +135,10 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
-Windows opens its own Start when Win is released and no other key came in between, so a key without a meaning is slipped in. While some games
+Windows opens Start when Win is released and no other key came in between. After a combination that we kept, a key without a meaning is slipped in, or it would open then too. While some games
 run, even minimised, Windows takes no keys from other programs. That is tried out at every press of Win. If it fails, Windows never hears
-that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only Win on its own and Alt+Tab
-are taken, everything else stays with Windows.
+that Win is down, and what it would have done with Win+E and the like is done by the shell (`Key::Native`). In a game only Alt+Tab
+is taken, everything else stays with Windows.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
 appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is

@@ -16,11 +16,9 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let order = &st.cfg.bar.islands();
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -87,6 +85,12 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     rect(x, y, w, h)
 }
 
+/// The same, for a panel that ends where its island does, as those in the corner of Windows.
+pub fn corner(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
+    let r = popover(st, ctx, from, size);
+    rect((from.right() - r.w).clamp(MARGIN, (ctx.w - r.w - MARGIN).max(MARGIN)), r.y, r.w, r.h)
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
@@ -119,37 +123,49 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
-    fn tray_only_takes_space_for_visible_pins() {
+    fn the_tray_takes_space_for_pins_and_one_arrow() {
         let sh = shared();
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
-        let original = islands(&st, &sh, &mut ctx, None);
-        st.cfg.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        let mut icon = smooth_platform::tray::Icon::default();
-        icon.pin_key = "app:chat:1".into();
-        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
-        st.tray.push(icon);
-        let shown = islands(&st, &sh, &mut ctx, None);
-        assert!(shown.iter().any(|(i, r)| *i == Island::Tray && r.w > 0.0));
-        st.tray[0].hidden = true;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
-        st.tray[0].hidden = false;
-        assert_eq!(islands(&st, &sh, &mut ctx, None), shown);
-        for i in 2..=30 {
-            let mut other = st.tray[0].clone();
-            other.pin_key = format!("app:chat:{i}");
-            st.cfg.bar.toggle_tray_pin(&other.pin_key);
-            st.tray.push(other);
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let width = |st: &State| bar::size(st, &sh, ctx, Island::Pill).0;
+        let none = width(&st);
+        for i in 0..30 {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = format!("app:chat:{i}");
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+            st.tray.push(icon);
         }
-        let width = bar::size(&st, &sh, ctx, Island::Tray).0;
-        assert!(width > 42.0 && width <= ctx.w * 0.2);
+        let arrow = width(&st);
+        assert!(arrow > none && arrow < none + 45.0, "however many there are");
+        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!((width(&st), st.tray_pinned().collect::<Vec<_>>(), st.tray_behind().count()), (arrow + bar::TRAY, vec![1], 29));
+        st.tray[1].hidden = true;
+        assert_eq!(width(&st), arrow);
+        st.tray.truncate(1);
+        st.cfg.bar.toggle_tray_pin("app:chat:0");
+        assert_eq!(st.tray_behind().count(), 0);
+        assert_eq!(width(&st), none + bar::TRAY, "nothing is behind the arrow, so there is none");
+    }
+    #[test]
+    fn panels_of_the_clock_open_above_it() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560.0, 1440.0);
+        use Island::*;
+        st.cfg.bar.order = vec![Pill, Apps, Disk, Cpu, Memory, Tray, Status];
+        let row = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(row.iter().map(|i| i.0).collect::<Vec<_>>(), [Apps, Performance, Pill]);
+        let from = row[2].1;
+        let r = corner(&st, ctx, from, (456.0, 700.0));
+        assert_eq!((r.right(), r.w, r.h), (from.right(), 456.0, 700.0));
+        assert!(r.bottom() < from.y);
+        // At the very edge it still is all on the screen.
+        assert!(corner(&st, ctx, rect(5.0, from.y, 60.0, from.h), (456.0, 700.0)).x >= MARGIN);
     }
 
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
-            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
+            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Performance, (384.0, 500.0)))] {
                 let (mut ctx, st) = screen(w, h);
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
@@ -232,7 +248,7 @@ mod tests {
         for w in [1920.0, 1366.0, 1080.0, 800.0] {
             let mut ctx = screen(w, 900.0).0;
             let v = islands(&st, &sh, &mut ctx, None);
-            for must in [Island::Pill, Island::Status, Island::Apps] {
+            for must in [Island::Pill, Island::Apps] {
                 assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);

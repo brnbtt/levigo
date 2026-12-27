@@ -53,6 +53,8 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// This is somebody's own version. The next one of the original would take its place, so it is not looked for.
+pub const OWN_BUILD: bool = true;
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {

@@ -14,6 +14,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// One tray icon.
+pub const TRAY: f32 = 30.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -70,10 +72,17 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
-        let a = ui.p.area();
+        let mut a = ui.p.area();
+        if i == Island::Pill {
+            // The rest of it belongs to the clock and its neighbours.
+            a.w = live(st, sh);
+        }
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.detail = detail(st, i);
+        s.detail = match i {
+            Island::Performance => st.cfg.bar.measured().map(|m| format!("{} {}", super::settings::island_name(m), detail(st, m))).collect::<Vec<_>>().join(", "),
+            i => detail(st, i),
+        };
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
@@ -129,18 +138,20 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            // The date next to it is enough.
+            Pill::Idle => return None,
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Memory => w("Memory"),
-        Island::Cpu => w("Processor"),
-        Island::Disk => w("Disks"),
+        Island::Performance => w("Performance"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        // Parts of another one.
+        Island::Status | Island::Tray | Island::Memory | Island::Cpu | Island::Disk => None,
+        Island::Apps => None,
     }
 }
 
@@ -235,93 +246,107 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
-fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
+/// The width of what the pill has to say.
+fn live(st: &State, sh: &Shared) -> f32 {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: pill_height(st) };
+    if st.pill() != Pill::Idle {
+        pill(&mut f, st);
+    }
+    f.x
 }
 
+/// The arrow to the icons in the background, and those that are pinned.
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let pins: Vec<_> = pinned_tray(st).collect();
-    if pins.is_empty() {
-        return;
-    }
-    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
-    let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
-    f.gap(5.0);
-    for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
-    }
-    if visible < pins.len() {
-        f.add(36.0, |ui, r| {
-            let q = r.center(36.0, 32.0);
-            ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+    let pins: Vec<_> = st.tray_pinned().collect();
+    // On a narrow screen the last ones wait behind the arrow too.
+    let room = ((ctx.w * 0.18 / TRAY) as usize).max(2);
+    if st.tray_behind().next().is_some() || pins.len() > room {
+        f.add(28.0, |ui, r| {
+            let glyph = if ui.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { g::UP } else { g::DOWN };
+            let q = r.center(28.0, 32.0);
+            ui.p.icon(glyph, q, 11.0, ui.c.text);
+            let s = ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Overflow));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.tip = Some(tr("Show hidden icons").into());
         });
     }
-    f.gap(5.0);
+    for &i in &pins[..pins.len().min(room)] {
+        f.add(TRAY, |ui, r| super::quick::tray_icon(ui, i, r.center(TRAY, 32.0)));
+    }
 }
 
-fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+/// One button among several of an island: what it is called and shows, what it does, and what a right click does.
+struct Chunk<'x> {
+    label: &'x str,
+    detail: String,
+    tip: Option<String>,
+    act: Act,
+    alt: Act,
+    pad: f32,
+}
+fn chunk(f: &mut Flow, k: Chunk, draw: impl FnOnce(&mut Flow)) {
+    let from = f.x;
+    f.gap(k.pad);
+    draw(f);
+    f.gap(k.pad);
+    let r = rect(from, f.h / 2.0 - 16.0, f.x - from, 32.0);
+    if let Some(ui) = &mut f.ui {
+        let s = ui.spot(r, k.label, 11.0f32.max(k.pad + 3.0), k.act);
+        (s.alt, s.detail, s.tip) = (k.alt, k.detail, k.tip);
+    }
+}
+
+/// Weather, tray icons, network, sound, battery and the clock.
+fn status(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let day = Date::of(st.now);
-    match i {
-        Island::Pill => return pill(f, st),
-        Island::Apps => return apps(f, st, ctx),
-        Island::Tray => return tray(f, st, ctx),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Status => {
-            f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
-                let from = f.x;
-                // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
-                draw(f);
-                f.gap(9.0);
-                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
-                if let Some(ui) = &mut f.ui {
-                    let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
-                    s.detail = detail;
-                }
-            };
-            if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
-            }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
-            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
-                }
-                if !st.in_use.camera.is_empty() {
-                    f.icon(g::CAMERA, 13.0, c.good);
-                    f.gap(7.0);
-                }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
-                if let Some(b) = &st.battery {
-                    f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
-                }
-            });
-            let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
-                f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
-            });
-            f.gap(6.0);
-            return;
-        }
-        _ => {}
+    let bar = || Act::Open(What::Menu(Menu::Bar));
+    f.gap(6.0);
+    if let Some(w) = &st.weather {
+        chunk(f, Chunk { label: tr("Weather"), detail: degrees(st, w.temp), tip: None, act: Act::Toggle(What::Weather), alt: bar(), pad: 9.0 }, |f| {
+            f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+            f.gap(5.0);
+            f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+        });
     }
-    f.gap(10.0);
+    tray(f, st, ctx);
+    let quick = || Act::Toggle(What::Quick(Quick::Main));
+    for (apps, glyph, col, page, what) in
+        [(&st.in_use.microphone, g::MIC, c.warn, "ms-settings:privacy-microphone", tr("{} is listening")), (&st.in_use.camera, g::CAMERA, c.good, "ms-settings:privacy-webcam", tr("{} is watching"))]
+    {
+        if let Some(a) = apps.first() {
+            let says = what.replace("{}", &st.app_name(a));
+            chunk(f, Chunk { label: &says, detail: String::new(), tip: Some(says.clone()), act: Act::Url(page.into()), alt: bar(), pad: 6.0 }, |f| f.icon(glyph, 13.0, col));
+        }
+    }
+    let name = if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name };
+    chunk(f, Chunk { label: tr("Network"), detail: name.into(), tip: Some(name.into()), act: quick(), alt: bar(), pad: 6.0 }, |f| {
+        f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
+    });
+    let loud = if st.sound.muted { tr("Muted").to_string() } else { percent(st.sound.volume) };
+    let device = st.sound.devices.iter().find(|d| d.id == st.sound.device).map_or(tr("Volume"), |d| &d.name);
+    chunk(f, Chunk { label: tr("Volume"), detail: loud.clone(), tip: Some(format!("{device}: {loud}")), act: quick(), alt: Act::VolumeMenu, pad: 6.0 }, |f| {
+        f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+    });
+    if let Some(b) = &st.battery {
+        chunk(f, Chunk { label: tr("Battery"), detail: smooth_core::i18n::percent(b.percent), tip: None, act: quick(), alt: bar(), pad: 6.0 }, |f| {
+            f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+            f.gap(3.0);
+            f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+        });
+    }
+    let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+    chunk(f, Chunk { label: tr("Home"), detail: now, tip: Some(smooth_core::i18n::capital(&smooth_core::i18n::long_date(day))), act: Act::Toggle(What::Home), alt: bar(), pad: 9.0 }, |f| {
+        f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+        f.gap(7.0);
+        f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+    });
+    f.gap(6.0);
+}
+
+/// Memory, processor and disk: each a reading of its own, on one island.
+fn reading(f: &mut Flow, st: &State, i: Island) {
+    let c = f.c;
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -362,6 +387,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(8.0);
                     f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
                 }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    let c = f.c;
+    let day = Date::of(st.now);
+    match i {
+        Island::Pill => {
+            if st.pill() != Pill::Idle {
+                pill(f, st);
+                f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, c.line));
+            }
+            return status(f, st, ctx);
+        }
+        Island::Apps => return apps(f, st, ctx),
+        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Status | Island::Tray => return,
+        _ => {}
+    }
+    f.gap(10.0);
+    match i {
+        Island::Performance => {
+            for (n, m) in st.cfg.bar.measured().enumerate() {
+                f.gap(if n > 0 { 16.0 } else { 0.0 });
+                reading(f, st, m);
             }
         }
         Island::Network => {
@@ -463,7 +516,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        let s = ui.spot(a, tr("Start"), 11.0, Act::Start);
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
