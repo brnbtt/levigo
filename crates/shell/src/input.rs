@@ -554,6 +554,8 @@ impl App {
             Slide::Rim => self.set(|c| c.bar.rim = (v * 40.0).round() / 20.0),
             Slide::Gap => self.set(|c| c.bar.gap = (v * Bar::GAP_MAX).round()),
             Slide::Margin => self.set(|c| c.bar.margin = (v * Bar::MARGIN_MAX).round()),
+            Slide::Side => self.set(|c| c.bar.side = Some((v * Bar::MARGIN_MAX).round())),
+            Slide::Padding => self.set(|c| c.bar.padding = (v * Bar::PADDING_MAX * 8.0).round() / 8.0),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }

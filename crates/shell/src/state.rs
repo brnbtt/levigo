@@ -156,6 +156,9 @@ pub enum Slide {
     Rim,
     Gap,
     Margin,
+    /// The same to the sides, and inside.
+    Side,
+    Padding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

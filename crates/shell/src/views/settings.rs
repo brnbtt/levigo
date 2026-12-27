@@ -555,6 +555,13 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Islands => {
+            l.section(tr("Space"));
+            l.with(g::SPACE).slide(tr("Between the islands"), cfg.bar.gap / Bar::GAP_MAX, Slide::Gap);
+            l.with(g::DOCK).slide(if cfg.bar.edge == Edge::Bottom { tr("To the bottom of the screen") } else { tr("To the top of the screen") }, cfg.bar.margin / Bar::MARGIN_MAX, Slide::Margin);
+            if cfg.bar.stick {
+                l.with(g::DOCK).slide(tr("To the sides of the screen"), cfg.bar.side() / Bar::MARGIN_MAX, Slide::Side);
+            }
+            l.with(g::SHAPES).slide(tr("Inside the islands"), cfg.bar.padding / Bar::PADDING_MAX, Slide::Padding);
             l.section(tr("Roundness"));
             let round = &cfg.bar.round;
             for (name, i, v) in [
@@ -569,9 +576,6 @@ fn rows(l: &mut List, p: Page) {
             l.with(g::SHADOW).slide(tr("Shadow"), cfg.bar.shadow / 2.0, Slide::Shadow);
             l.with(g::OUTLINE).slide(tr("Outline"), cfg.bar.rim / 2.0, Slide::Rim);
             l.with(g::BRUSH).slide(tr("Tint"), (cfg.look.tint - 0.3) / 0.65, Slide::Tint);
-            l.section(tr("Space"));
-            l.with(g::SPACE).slide(tr("Between the islands"), cfg.bar.gap / Bar::GAP_MAX, Slide::Gap);
-            l.with(g::DOCK).slide(tr("To the edge of the screen"), cfg.bar.margin / Bar::MARGIN_MAX, Slide::Margin);
             l.with(g::RESTART).button(
                 tr("As it was made"),
                 "",
@@ -579,6 +583,7 @@ fn rows(l: &mut List, p: Page) {
                 Act::Set(Rc::new(|c| {
                     let d = Bar::default();
                     (c.bar.round, c.bar.shadow, c.bar.rim, c.bar.gap, c.bar.margin) = (d.round, d.shadow, d.rim, d.gap, d.margin);
+                    (c.bar.side, c.bar.padding) = (d.side, d.padding);
                     c.look.tint = Look::default().tint;
                 })),
             );

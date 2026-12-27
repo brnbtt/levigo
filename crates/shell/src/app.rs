@@ -2354,7 +2354,7 @@ impl App {
         if (was.bar.shadow, was.bar.rim) != (now.bar.shadow, now.bar.rim) {
             self.after(Tick::Restyle, 25);
         }
-        if was.bar.margin != now.bar.margin {
+        if (was.bar.margin, was.bar.padding) != (now.bar.margin, now.bar.padding) {
             self.reserve();
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

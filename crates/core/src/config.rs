@@ -235,6 +235,10 @@ pub struct Bar {
     /// Between two islands, and between them and the edge of the screen.
     pub gap: f32,
     pub margin: f32,
+    /// Between the outer islands and the sides of the screen; `None`: the same as `margin`.
+    pub side: Option<f32>,
+    /// How much room there is inside the islands: 1 is as it was made, 0 as tight as it gets.
+    pub padding: f32,
 }
 
 /// How round the islands are, from 0 for corners to 1 for half circles.
@@ -290,6 +294,10 @@ impl Bar {
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GAP_MAX: f32 = 40.0;
     pub const MARGIN_MAX: f32 = 24.0;
+    pub const PADDING_MAX: f32 = 1.6;
+    pub fn side(&self) -> f32 {
+        self.side.unwrap_or(self.margin)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -431,6 +439,8 @@ impl Default for Bar {
             rim: 1.0,
             gap: 8.0,
             margin: 8.0,
+            side: None,
+            padding: 1.0,
         }
     }
 }
@@ -566,9 +576,16 @@ impl Config {
         for r in [&mut self.bar.round.left, &mut self.bar.round.middle, &mut self.bar.round.right, &mut self.bar.round.panels] {
             *r = if r.is_finite() { r.clamp(0.0, 1.0) } else { 1.0 };
         }
-        for (v, most, usual) in [(&mut self.bar.shadow, 2.0, 1.0), (&mut self.bar.rim, 2.0, 1.0), (&mut self.bar.gap, Bar::GAP_MAX, 8.0), (&mut self.bar.margin, Bar::MARGIN_MAX, 8.0)] {
+        for (v, most, usual) in [
+            (&mut self.bar.shadow, 2.0, 1.0),
+            (&mut self.bar.rim, 2.0, 1.0),
+            (&mut self.bar.gap, Bar::GAP_MAX, 8.0),
+            (&mut self.bar.margin, Bar::MARGIN_MAX, 8.0),
+            (&mut self.bar.padding, Bar::PADDING_MAX, 1.0),
+        ] {
             *v = if v.is_finite() { v.clamp(0.0, most) } else { usual };
         }
+        self.bar.side = self.bar.side.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Bar::MARGIN_MAX));
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {

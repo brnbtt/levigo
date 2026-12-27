@@ -11,9 +11,13 @@ use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::widgets::{Kind as W, Piece, Widget};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = PILL_H;
-pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// How high the islands are, and how much of the bar an app takes, with as much room inside as the user likes.
+pub fn height(st: &State) -> f32 {
+    (38.0 + 8.0 * st.cfg.bar.padding).round()
+}
+pub fn slot(st: &State) -> f32 {
+    (34.0 + 8.0 * st.cfg.bar.padding).round()
+}
 /// One tray icon.
 pub const TRAY: f32 = 30.0;
 /// The sprite of the mark, among those of the apps.
@@ -31,6 +35,8 @@ pub struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    /// How much of the usual room there is around things.
+    pad: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -42,6 +48,10 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
     fn gap(&mut self, w: f32) {
         self.x += w;
+    }
+    /// Room that is there only to look at.
+    fn room(&mut self, w: f32) {
+        self.x += (w * self.pad).round();
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
@@ -57,13 +67,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: height(st), pad: st.cfg.bar.padding };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), H)
+    (f.x.ceil(), height(st))
 }
 /// How wide the widget is on the bar, for the settings.
 pub fn width(st: &State, sh: &Shared, w: &Widget) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: height(st), pad: st.cfg.bar.padding };
     reading(&mut f, st, w);
     f.x
 }
@@ -71,12 +81,12 @@ pub fn width(st: &State, sh: &Shared, w: &Widget) -> f32 {
 pub fn sample(ui: &mut Ui, w: &Widget) {
     let (st, c, sh) = (ui.st, ui.c, ui.p.shared());
     let h = ui.p.area().h;
-    reading(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, w);
+    reading(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, pad: st.cfg.bar.padding }, st, w);
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, pad: st.cfg.bar.padding }, st, ctx, i);
 }
 
 /// The disk a widget is about: the one with its letter, or the first.
@@ -236,7 +246,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 /// What the pill has to say, as one button. Where nothing plays and nothing happens there is nothing.
 fn live(f: &mut Flow, st: &State) {
     let Some((label, act)) = says(st) else { return };
-    let mut width = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h };
+    let mut width = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, pad: f.pad };
     pill(&mut width, st);
     let r = rect(f.x, 0.0, width.x, f.h);
     if let Some(ui) = &mut f.ui {
@@ -279,9 +289,9 @@ struct Chunk<'x> {
 }
 fn chunk(f: &mut Flow, k: Chunk, draw: impl FnOnce(&mut Flow)) {
     let from = f.x;
-    f.gap(k.pad);
+    f.room(k.pad);
     draw(f);
-    f.gap(k.pad);
+    f.room(k.pad);
     let r = rect(from, f.h / 2.0 - 16.0, f.x - from, 32.0);
     if let Some(ui) = &mut f.ui {
         let s = ui.spot(r, k.label, 11.0f32.max(k.pad + 3.0), k.act);
@@ -294,7 +304,7 @@ fn status(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let day = Date::of(st.now);
     let bar = || Act::Open(What::Menu(Menu::Bar));
-    f.gap(6.0);
+    f.room(6.0);
     tray(f, st, ctx);
     let name = if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name };
     let loud = if st.sound.muted { tr("Muted").to_string() } else { percent(st.sound.volume) };
@@ -308,8 +318,9 @@ fn status(f: &mut Flow, st: &State, ctx: Ctx) {
     let from = f.x;
     let (pad, gap) = (9.0, 9.0);
     // Where the volume is, for the right button.
+    let around = (pad * f.pad).round();
     let before = |on: bool, w: f32| if on { w + 2.0 + gap } else { 0.0 };
-    let sound = pad + before(!st.in_use.microphone.is_empty(), 13.0) + before(!st.in_use.camera.is_empty(), 13.0) + before(true, 15.0);
+    let sound = around + before(!st.in_use.microphone.is_empty(), 13.0) + before(!st.in_use.camera.is_empty(), 13.0) + before(true, 15.0);
     let alt = Act::VolumeMenu(sound - gap / 2.0, sound + 17.0 + gap / 2.0);
     chunk(f, Chunk { label: tr("Quick settings"), detail: says.join(", "), tip: Some(says.join(" · ")), act: Act::Toggle(What::Quick(Quick::Main)), alt, pad }, |f| {
         if !st.in_use.microphone.is_empty() {
@@ -339,7 +350,7 @@ fn status(f: &mut Flow, st: &State, ctx: Ctx) {
         let name = super::settings::island_name(Island::ShowDesktop);
         chunk(f, Chunk { label: name, detail: String::new(), tip: Some(name.into()), act: Act::ShowDesktop, alt: bar(), pad: 7.0 }, |f| f.icon(g::SCREEN, 15.0, c.text));
     }
-    f.gap(6.0);
+    f.room(6.0);
 }
 
 /// What a click on a widget does.
@@ -414,7 +425,7 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
             }
             _ => {}
         }
-        f.gap(if n == 0 { 6.0 } else { 0.0 });
+        f.room(if n == 0 { 6.0 } else { 0.0 });
         let what = detail(st, w);
         // Without words on it, it says them when pointed at.
         let tip = match w.kind {
@@ -425,7 +436,7 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
         };
         let label = if w.label.is_empty() { super::settings::kind_name(w.kind) } else { &w.label };
         chunk(f, Chunk { label, detail: what, tip, act: opens(st, w), alt: Act::Open(What::Menu(Menu::Bar)), pad: 9.0 }, |f| reading(f, st, w));
-        f.gap(if n + 1 == last { 6.0 } else { 0.0 });
+        f.room(if n + 1 == last { 6.0 } else { 0.0 });
     }
 }
 /// What a shortcut leads to, in words.
@@ -727,10 +738,10 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
-    f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
+    let (icon, slot) = (st.cfg.bar.icon_size, slot(st));
+    f.room(5.0);
+    f.add(slot, |ui, r| {
+        let a = r.center(36f32.min(slot), 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Start);
         s.alt = Act::Open(What::Menu(Menu::Power));
@@ -739,12 +750,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(38f32.min(slot), 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             // With several windows it says how many.
             s.tip = Some(if t.windows.len() > 1 { format!("{name} · {}", plural(t.windows.len() as u64, "window", "windows")) } else { name.clone() });
@@ -759,7 +770,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             if alert {
-                ui.p.fill(r.center(38.0, 38.0), 11.0, c.warn.alpha(0.26));
+                ui.p.fill(r.center(38f32.min(slot), 38f32.min(r.h)), 11.0, c.warn.alpha(0.26));
             }
             let draw = Drawn::App(ui.st.icon(key), name, mark);
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon.inset(-ROOM, -ROOM), draw, magnify: true });
@@ -804,13 +815,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    f.gap(5.0);
+    f.room(5.0);
 }
 
 pub fn greeting(st: &State) -> String {
@@ -836,11 +847,13 @@ pub fn music_color(st: &State) -> Color {
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    Some(rect(SHOT_GAP, (height(st) - SHOT_H) / 2.0, w, SHOT_H))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // Two lines meet here.
+    let mid = f.h / 2.0;
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
@@ -864,7 +877,7 @@ fn pill(f: &mut Flow, st: &State) {
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, mid - 17.0, r.w, 18.0), Some(rect(r.x, mid, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -923,8 +936,8 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 5.0, r.w, 19.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 23.0, r.w, 17.0), 12.0, 400, c.dim);
+                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, mid - 18.0, r.w, 19.0), 13.5, 600, c.text);
+                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, mid, r.w, 17.0), 12.0, 400, c.dim);
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
@@ -950,8 +963,8 @@ fn pill(f: &mut Flow, st: &State) {
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
             let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(title, rect(r.x, mid - 17.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, mid, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
         }

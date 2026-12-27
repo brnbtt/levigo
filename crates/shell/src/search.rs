@@ -228,6 +228,11 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
+        "Minimise",
+        "To the bottom of the screen",
+        "To the top of the screen",
+        "To the sides of the screen",
+        "Inside the islands",
         "Start menu",
         "Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, app icons, the pill or login codes need them.",
         "A widget was left out",
@@ -275,7 +280,6 @@ mod tests {
         "Shadow",
         "Outline",
         "Between the islands",
-        "To the edge of the screen",
         "As it was made",
         "Reset",
         "There is a mistake in the file",
