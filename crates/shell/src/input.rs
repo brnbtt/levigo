@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::overlay::{Cargo, Panel, Side, Slot};
+use crate::overlay::{in_the_middle, Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
@@ -345,6 +345,23 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if slot == Slot::Sheet && !self.panel().is_some_and(in_the_middle) {
+            // Back to the settings from what was opened over them, or from another window.
+            if self.panel().is_some() {
+                self.close(false);
+            }
+            if !self.run.hands_off {
+                let front = wins::foreground();
+                if !self.screens.iter().any(|s| s.input == front) {
+                    self.settings_before = front;
+                }
+                if front != h {
+                    win::focus(h);
+                }
+            }
+        } else if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
+            self.keep_open(h);
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -361,10 +378,6 @@ impl App {
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
-            self.keep_open(h);
-        }
-        // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -786,7 +799,7 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
-        if self.shown.panel.is_none() && self.shown.menu.is_none() {
+        if self.shown.panel.is_none() && self.shown.menu.is_none() && self.shown.settings.is_none() {
             return;
         }
         let menu = self.shown.menu.is_some();
@@ -805,7 +818,8 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
-                    _ => self.close(true),
+                    _ if self.shown.panel.is_some() => self.close(true),
+                    _ => self.close_settings(true),
                 }
                 return;
             }
@@ -861,16 +875,22 @@ impl App {
     }
     /// An action started from the keyboard happens on the open panel.
     pub fn keyboard(&self) -> At {
-        let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
+        let monitor = self.shown.panel.as_ref().or(self.shown.settings.as_ref()).map_or(self.st.monitor, |p| p.monitor);
         let r = self.screens.iter().find(|s| s.m.id == monitor).and_then(|s| s.island(Island::Apps)).unwrap_or_default();
         At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
-        let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
+        // What opened by pointing never has the keyboard while the settings are there.
+        let panel = self.shown.panel.as_ref().filter(|_| !self.soft || self.shown.settings.is_none());
+        let p = self.shown.menu.as_ref().or(panel).or(self.shown.settings.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
-        Some((n, slot?))
+        let slot = match &p.what {
+            What::Menu(_) => Slot::Menu,
+            w if in_the_middle(w) => Slot::Sheet,
+            _ => Slot::Pop,
+        };
+        self.screens[n].surface(slot).map(|_| (n, slot))
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {

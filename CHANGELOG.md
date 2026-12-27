@@ -10,7 +10,7 @@ those who use Smooth: what they will notice, in plain words.
 - The left island is made of widgets you choose, arrange and adjust, in the settings or in a file. New ones: clocks of other zones, text, a line of a file, shortcuts.
 - Shadow, outline, space and the roundness of panels can be set as well.
 - Maximised windows can fill the screen behind the islands.
-- New settings with moving pictures of what each choice does. The window can be moved.
+- New settings with moving pictures of what each choice does. The window can be moved, and stays open while you use the bar and other windows, until you close it.
 - The integration of T3 Code is gone.
 - Three islands: what you choose on the left, apps in the middle, tray icons, sound, network and the clock on the right. Panels open above them.
 - How round each island is, and whether the outer ones stand at the sides of the screen, is up to you.

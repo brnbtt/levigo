@@ -724,6 +724,18 @@ impl State {
             Pill::Idle
         }
     }
+    /// This window is in front now. Whatever its app and the one before it had to say until now was seen. What an app has put on its icon
+    /// itself stays until the app takes it away, as on the taskbar of Windows.
+    pub fn came_forward(&mut self, h: isize, now: i64) {
+        for w in [self.active, h] {
+            if let Some(id) = self.owner.get(&w).cloned() {
+                self.balloons.retain(|b| b.0 != id);
+                self.seen.insert(id, now);
+            }
+        }
+        self.active = h;
+        self.attention.remove(&h);
+    }
     /// The mark on the icon of an app: the picture it has chosen itself, the badge it gave to Windows, or how many notifications
     /// have come since it was last in front.
     pub fn mark(&self, t: &Task) -> Option<Mark> {
@@ -860,6 +872,37 @@ mod tests {
         // Asking for attention without a number.
         (st.cfg.alerts.badges, st.badges, st.attention) = (Badges::Count, Default::default(), [1].into());
         assert_eq!(count(&st), -1);
+    }
+    #[test]
+    fn what_was_said_is_gone_once_its_app_was_in_front() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.since = 100;
+        // Sent under a name below the one of the app, as unpackaged programs do.
+        st.apps = vec![os::apps::App { id: "com.chat".into(), name: "Chat".into(), ..Default::default() }];
+        st.owner = [(1, "com.chat".into()), (2, "other".into())].into();
+        let t = Task { id: "com.chat".into(), windows: vec![1], pinned: false };
+        let note = |id, at| os::notify::Note { id, app: "Chat".into(), aumid: "com.chat.window".into(), title: "x".into(), body: String::new(), at, face: None, link: None };
+        st.came_forward(2, 105);
+        st.notes = vec![note(1, 110)];
+        st.balloons = vec![("com.chat".into(), 111)];
+        st.attention.insert(1);
+        assert!(matches!(st.mark(&t), Some(Mark::Count(2))) && st.alert(&t));
+        st.came_forward(1, 120);
+        assert!(st.mark(&t).is_none() && !st.alert(&t), "seen, and no longer amber");
+        // One more while it is in front, then somebody goes elsewhere, and the list is read again.
+        st.notes.push(note(2, 130));
+        assert!(st.mark(&t).is_none());
+        st.came_forward(2, 140);
+        st.notes = vec![note(1, 110), note(2, 130)];
+        assert!(st.mark(&t).is_none(), "what was seen does not come back");
+        st.notes.push(note(3, 150));
+        assert!(matches!(st.mark(&t), Some(Mark::Count(1))));
+        // The app's own picture is the app's to take away.
+        st.overlays.insert(1, Bitmap::new(1, 1, vec![255; 4]));
+        st.came_forward(1, 160);
+        assert!(matches!(st.mark(&t), Some(Mark::Picture(_))));
+        st.overlays.remove(&1);
+        assert!(st.mark(&t).is_none());
     }
     #[test]
     fn a_holiday_lasts_all_day() {

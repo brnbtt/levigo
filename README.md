@@ -37,7 +37,7 @@ right click on the volume gives the menu of Windows.
 
 ## Settings
 
-Every choice comes with a small moving picture of what it does, and applies at once. Right-click the bar and choose *Settings*; drag the window by its upper edge.
+Every choice comes with a small moving picture of what it does, and applies at once. Right-click the bar and choose *Settings*; drag the window by its upper edge. It stays open while you use the bar and other windows.
 
 ![The settings, with pictures of each theme and background](docs/images/settings.png)
 

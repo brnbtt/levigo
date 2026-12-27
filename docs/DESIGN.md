@@ -26,6 +26,8 @@ This is smooth-v.orange, a personal version of [Smooth](https://github.com/furso
   the list of notifications Windows keeps. Overlay icons set before this program started are not known until the program sets them again.
 - **Between the islands there is nothing.** The input window is cut to the islands, so the mouse always reached what is behind. What kept windows away is the strip
   reserved for the bar; `bar.reserve_space` decides about it. Explorer's hidden taskbar is set to hide by itself and reserves nothing.
+- **The settings are a window of their own** (`Shown::settings`), beside the one panel that can be open. They close by their button, Esc, or when something goes full
+  screen; the switcher takes their place only while it is up.
 - **The pictures in the settings** (`shell/scenes.rs`) are functions of a phase, each on a small layer of its own (`surface::Stage`). They are painted again only while
   one is pointed at or the bar has just changed, never with calm or reduced motion, and not at all once the settings are closed.
 - **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place. `release::REPO` names this repository, so a release of the original would be refused too.
