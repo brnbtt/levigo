@@ -329,12 +329,21 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// What happens on an island, and what is painted after it.
+struct Part {
+    host: ContainerVisual,
+    now: Layer,
+    after: Layer,
+    at: Rect,
+}
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    live: Option<Part>,
     size: Rect,
     body: Option<Body>,
     hover: Option<Frame>,
@@ -367,6 +376,7 @@ impl Page {
             root,
             above,
             chrome,
+            live: None,
             size: Rect::default(),
             body: None,
             hover: None,
@@ -387,8 +397,65 @@ impl Page {
 
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
-            let _ = self.root.Children().and_then(|c| c.Remove(&v));
+            let _ = v.Parent().and_then(|p| p.Children()).and_then(|c| c.Remove(&v));
         }
+    }
+    /// Paint what comes and goes apart from the rest. `swap`: it is something else now, so one fades into the other, and everything around it stays.
+    fn happen(&mut self, cx: &Cx, w: &What, at: Rect, swap: bool) -> Result<()> {
+        let k = cx.scale;
+        let kids = self.root.Children()?;
+        let first = self.live.is_none();
+        let mut after = None;
+        if swap || self.out.live.is_none() {
+            if let Some(old) = self.live.take() {
+                let out = cx.motion.content_out();
+                fade(&old.host, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((self.root.clone(), old.host.cast()?, Instant::now() + out));
+                // These went with it.
+                (self.wave, self.marquee) = (None, None);
+                match self.out.live {
+                    Some(_) => after = Some((old.after, old.at)),
+                    None => kids.Remove(&old.after.visual)?,
+                }
+            }
+        }
+        let Some(r) = self.out.live else { return Ok(()) };
+        if self.live.is_none() {
+            let host = cx.gfx.compositor.CreateContainerVisual()?;
+            let now = cx.gfx.layer()?;
+            host.Children()?.InsertAtTop(&now.visual)?;
+            kids.InsertAbove(&host, &self.chrome.visual)?;
+            if !first || swap {
+                fade(&host, Some(0.0), 1.0, cx.motion.event_in(), cx.motion.content_out())?;
+            }
+            let (after, was) = match after {
+                Some(a) => a,
+                None => {
+                    let l = cx.gfx.layer()?;
+                    kids.InsertAbove(&l.visual, &self.chrome.visual)?;
+                    // Without anything there it began where this begins.
+                    (l, if swap { rect(r.x, 0.0, 0.0, r.h) } else { r })
+                }
+            };
+            glide(&after.visual, (was.right() * k).round(), 0.0, None)?;
+            self.live = Some(Part { host, now, after, at: was });
+        }
+        let p = self.live.as_mut().unwrap();
+        let view = |l: &Layer, x: f32, width: f32| {
+            l.paint(width, at.h, k, |p| {
+                p.inner(rect(-x, 0.0, at.w, at.h), |p| views::draw(&mut Ui::new(p, cx.st, cx.ctx), w));
+            })
+        };
+        let from = (r.x * k).round() / k;
+        view(&p.now, from, r.right() - from)?;
+        p.now.visual.SetOffset(Vector3 { X: (r.x * k).round(), Y: 0.0, Z: 0.0 })?;
+        let end = (r.right() * k).round() / k;
+        view(&p.after, end, (at.w - end).max(1.0))?;
+        if p.at.right() != r.right() {
+            glide(&p.after.visual, (r.right() * k).round(), 0.0, cx.motion.event())?;
+        }
+        p.at = r;
+        Ok(())
     }
 
     /// The list that was there fades out under the new one, then goes.
@@ -418,8 +485,13 @@ impl Page {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
             out = ui.out;
+            if let Some(r) = out.live {
+                // From here on it is painted apart.
+                p.erase(rect(r.x, 0.0, at.w - r.x, at.h));
+            }
         })?;
         self.out = out;
+        self.happen(cx, w, at, swap)?;
         self.parts(cx)?;
         self.sprites(cx)?;
         stages(cx, &self.root, &mut self.stages, &self.out.scenes, true)?;
@@ -465,6 +537,8 @@ impl Page {
 
     fn parts(&mut self, cx: &Cx) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
+        // What belongs to the part that comes and goes does so with it.
+        let with = self.live.as_ref().map_or(kids.clone(), |l| l.host.Children().unwrap_or(kids.clone()));
         let area = (self.size.w, self.size.h);
         match self.out.ring {
             Some((r, q)) => {
@@ -496,7 +570,7 @@ impl Page {
                             self.drop_part(&w.2.visual);
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
-                        kids.InsertAtTop(&w.visual)?;
+                        with.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
                     }
                 }
@@ -515,7 +589,7 @@ impl Page {
                         self.drop_part(&m.2.visual);
                     }
                     let m = Marquee::new(cx.gfx, r, k, &t, s)?;
-                    kids.InsertAtTop(&m.visual)?;
+                    with.InsertAtTop(&m.visual)?;
                     self.marquee = Some((r, t, m));
                 }
             }

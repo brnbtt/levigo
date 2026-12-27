@@ -57,16 +57,9 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
-}
-pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
-        Pill::Toast => 62.0,
-        _ => PILL_H,
-    }
+    (f.x.ceil(), H)
 }
 /// How wide the widget is on the bar, for the settings.
 pub fn width(st: &State, sh: &Shared, w: &Widget) -> f32 {
@@ -378,13 +371,13 @@ fn there(st: &State, k: W) -> bool {
         _ => true,
     }
 }
-/// The island on the left: the widgets of its file, as many as there is room for. What the pill has to say stands where the media
-/// are, or at the beginning if they are not wanted: a notification has to go somewhere.
+/// The island on the left: the widgets of its file, as many as there is room for. What happens stands where the media
+/// are, or at the end if they are not wanted: a notification has to go somewhere, and there nothing has to move for it.
 fn left(f: &mut Flow, st: &State, ctx: Ctx) {
     let media = Widget::new(W::Media);
     let mut list: Vec<&Widget> = st.left.widgets.iter().take(ctx.parts).filter(|w| there(st, w.kind)).collect();
     if !list.iter().any(|w| w.kind == W::Media) && there(st, W::Media) {
-        list.insert(0, &media);
+        list.push(&media);
     }
     let c = f.c;
     let line = |f: &mut Flow| f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, c.line));
@@ -393,6 +386,7 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
     for (n, w) in list.iter().enumerate() {
         match w.kind {
             W::Media => {
+                let from = f.x;
                 if n > 0 && apart(list.get(n - 1)) {
                     f.gap(4.0);
                     line(f);
@@ -401,6 +395,10 @@ fn left(f: &mut Flow, st: &State, ctx: Ctx) {
                 if apart(list.get(n + 1)) {
                     line(f);
                     f.gap(4.0);
+                }
+                let r = rect(from, 0.0, f.x - from, f.h);
+                if let Some(ui) = &mut f.ui {
+                    ui.out.live = Some(r);
                 }
                 continue;
             }
@@ -914,10 +912,10 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
+            f.gap(12.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(30.0, 30.0)),
+                Some(picked) => ui.p.fill(r.center(28.0, 28.0), 9.0, picked),
                 None if n.app == smooth_core::NAME => super::welcome::mark(ui, r.center(26.0, 26.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
@@ -925,8 +923,8 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 5.0, r.w, 19.0), 13.5, 600, c.text);
+                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 23.0, r.w, 17.0), 12.0, 400, c.dim);
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {

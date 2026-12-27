@@ -458,6 +458,14 @@ impl<'a> Painter<'a> {
         let (x, y) = (s.x.max(a.x), s.y.max(a.y));
         self.seen = rect(x, y, (s.right().min(a.right()) - x).max(0.0), (s.bottom().min(a.bottom()) - y).max(0.0));
     }
+    /// Take away what was painted there.
+    pub fn erase(&mut self, a: Rect) {
+        unsafe {
+            self.dc.PushAxisAlignedClip(&r(a), D2D1_ANTIALIAS_MODE_ALIASED);
+            self.dc.Clear(None);
+            self.dc.PopAxisAlignedClip();
+        }
+    }
     pub fn unclip(&mut self) {
         if let Some(s) = self.clips.pop() {
             self.seen = s;

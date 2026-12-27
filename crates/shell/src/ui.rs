@@ -182,6 +182,8 @@ pub struct Out {
     pub sprites: Vec<Sprite>,
     /// Moving pictures, see `scenes`.
     pub scenes: Vec<(Rect, crate::scenes::Scene)>,
+    /// The part that comes and goes with what happens. It is on a layer of its own, so that nothing around it has to change with it.
+    pub live: Option<Rect>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.

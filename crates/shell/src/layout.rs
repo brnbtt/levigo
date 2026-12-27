@@ -34,7 +34,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let w = [left, bar::size(st, sh, *ctx, Island::Apps).0, right];
     let x = three(w, ctx.w, space, side, st.cfg.bar.stick);
     let place = |i: usize, kind: Island| {
-        let h = if kind == Island::Pill { bar::pill_height(st) } else { bar::H };
+        let h = bar::H;
         (kind, rect(x[i], if st.cfg.bar.edge == Edge::Bottom { ctx.h - side - h } else { side }, w[i], h))
     };
     let all = [place(0, Island::Pill), place(1, Island::Apps), place(2, Island::Status)];
@@ -44,7 +44,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = st.cfg.bar.margin + bar::pill_height(st) + gap;
+    let inset = st.cfg.bar.margin + bar::H + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));

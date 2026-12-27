@@ -147,6 +147,8 @@ pub struct Motion {
     pub speed: Speed,
     /// Windows' "Animation effects" is off: everything arrives at once.
     pub reduced: bool,
+    /// Pictures of screenshots fly into the bar.
+    pub lively: bool,
 }
 
 impl Motion {
@@ -178,6 +180,14 @@ impl Motion {
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
+    }
+    /// An island making room for something that happened, and taking it back. It never overshoots: nobody asked for it.
+    pub fn event(&self) -> Option<Spring> {
+        self.spring(16.0, 1.0)
+    }
+    /// What happened comes into view in its place, after what was there has gone.
+    pub fn event_in(&self) -> Duration {
+        self.time(220.0)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
@@ -225,9 +235,9 @@ impl Motion {
     pub fn bloom(&self) -> Duration {
         self.time(420.0)
     }
-    /// A picture on its way across the screen; not at all for those who like it calm.
+    /// A picture on its way across the screen; only for those who like it lively.
     pub fn flight(&self) -> Duration {
-        if self.style == Style::Calm {
+        if self.style == Style::Calm || !self.lively {
             Duration::ZERO
         } else {
             self.time(560.0)

@@ -60,6 +60,7 @@ choice!(
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
+choice!(Events { Subtle, Lively });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -189,6 +190,8 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    /// How the island on the left shows a song, a copy, a screenshot or a notification.
+    pub events: Events,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -392,6 +395,7 @@ impl Default for Look {
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
+            events: Events::Subtle,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,

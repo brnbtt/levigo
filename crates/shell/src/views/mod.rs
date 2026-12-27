@@ -140,13 +140,14 @@ pub fn change(old: &Key, new: &Key) -> Change {
 pub fn key(st: &State, w: &What) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
+            "pill".into(),
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Next(_, title) => format!("n{title}"),
                 p => format!("{p:?}"),
             },
-            String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -270,5 +271,21 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+    }
+    /// Whatever happens on the left island, its widgets are not painted into another page, and neither its height nor their places change.
+    #[test]
+    fn what_happens_on_the_left_island_leaves_its_widgets_alone() {
+        use smooth_core::widgets::{Kind, Widget};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.left.widgets = vec![Widget::new(Kind::Cpu), Widget::new(Kind::Memory)];
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 10, parts: 99, monitor: 1, w: 1920.0, h: 1080.0 };
+        let w = What::Island(I::Pill);
+        let (quiet, before) = (size(&st, &sh, ctx, &w), key(&st, &w));
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let (busy, after) = (size(&st, &sh, ctx, &w), key(&st, &w));
+        assert_eq!(change(&before, &after), Change::Content);
+        assert!(busy.0 > quiet.0 && busy.1 == quiet.1);
     }
 }

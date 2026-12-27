@@ -349,6 +349,7 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if unseen => None,
+                        _ if *i == Island::Pill => motion.event(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -359,7 +360,13 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.bar_style, size, &what, *r, edge)?;
+                    // What is on the outer ones stays where it is when they grow towards the middle.
+                    let side = match i {
+                        Island::Pill => 0.0,
+                        Island::Status => 1.0,
+                        _ => edge.0,
+                    };
+                    let s = Surface::new(&cx, &self.bar_style, size, &what, *r, (side, edge.1))?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -866,12 +873,6 @@ impl Overlay {
         self.panels.Children().and_then(|c| c.InsertAtTop(&v)).ok()?;
         self.shot_flight = Some(v);
         Some(time)
-    }
-    /// Something has landed in an island: it gives way for a moment.
-    pub fn land(&self, i: Island, motion: Motion) {
-        if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
-            let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
-        }
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
