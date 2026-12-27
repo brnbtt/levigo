@@ -1015,6 +1015,10 @@ impl App {
             }
             Msg::Gpus(v) => {
                 if st.gpus != v {
+                    // The settings offer a choice among them.
+                    if st.gpus.len() != v.len() {
+                        self.dirty |= topic::VIEW;
+                    }
                     st.gpus = v;
                     self.dirty |= topic::STATS;
                 }
