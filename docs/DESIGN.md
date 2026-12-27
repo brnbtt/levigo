@@ -4,7 +4,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 ## What this build changes
 
-This is a personal version. What differs from the original:
+This is smooth-v.orange, a personal version of [Smooth](https://github.com/fursonek/smooth). What differs from the original:
 
 - **Three islands.** On the left `Island::Pill`: the parts chosen in the settings (`Bar::left`), with what the pill has to say where the media are. In the
   middle the apps. On the right `Island::Status`: tray icons, one button for microphone, network and sound, and the clock. `layout::three` places them,
@@ -20,7 +20,9 @@ This is a personal version. What differs from the original:
   class, which is named after an address in `SndVolSSO.dll`, and the message is a number read from that file. If it is not found, the sound settings open.
 - **The performance panel** (`platform/perf.rs`, `views/perf.rs`) reads the counters of Windows once a second while it is open and lets go of them when it
   closes. The temperature of a graphics card comes from the display driver through `D3DKMTQueryAdapterInfo`. What cannot be read is left out.
-- **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place.
+- **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place. `release::REPO` names this repository, so a release of the original would be refused too.
+- **It has a name of its own** (`NAME`) wherever the name is shown and in its folder, shortcut, startup and uninstall entries. The settings folder
+  keeps the name of the original (`APP`), so both use the same settings and only one of them runs at a time.
 
 ## Rules
 

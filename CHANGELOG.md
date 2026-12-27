@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Personal build, from 0.6.0
+## smooth-v.orange, from Smooth 0.6.0
 
 - Three islands: what you choose on the left, apps in the middle, tray icons, sound, network and the clock on the right. Panels open above them.
 - How round each island is, and whether the outer ones stand at the sides of the screen, is up to you.
@@ -14,7 +14,7 @@ those who use Smooth: what they will notice, in plain words.
 - A right click on the volume icon opens the menu of Windows.
 - Tray icons are on the bar, with an arrow to the rest.
 - A performance panel that knows graphics cards too.
-- No updates from the original.
+- It has its own name, folder and entry in Installed apps, and does not update itself.
 
 ## 0.6.0
 

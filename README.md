@@ -1,7 +1,19 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
+<h1 align="center">smooth-v.orange</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/fursonek/smooth">The original Smooth</a> · <a href="CHANGELOG.md">What is new</a></p>
+
+> **This is a personal fork of [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors**, changed in December 2026 and
+> under the same licence. It is not supported by them, so please do not report its problems there. What differs from Smooth 0.6.0:
+>
+> - Three islands: monitors, weather and music on the left, apps in the middle, tray icons, sound, network and the clock on the right.
+>   How round each is, and whether the outer ones stand at the sides of the screen, can be set.
+> - The start button and the Windows key open the Start menu of Windows 11, StartAllBack or Smooth, whichever you choose.
+> - Quick settings are laid out like those of Windows 11, and the volume icon and tray icons have their usual right-click menus.
+> - A performance panel, and a meter for the graphics card on the bar.
+> - It does not look for updates.
+>
+> The rest of this page comes from the original. Where it says something else, the list above is right.
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -112,7 +124,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+There is no download of this version. Build it as described below; the result is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -120,17 +132,15 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
+To build it, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`%LOCALAPPDATA%\Smooth`, the same folder the original uses; `config.toml` can be edited by hand. They are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** are switched off in this version. To get a newer one, build it and run `--install` again.
 
 ## What it costs
 
@@ -150,13 +160,10 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
-else talks to the network only once you switch it on:
+There is no telemetry and no account. Everything that talks to the network does so only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

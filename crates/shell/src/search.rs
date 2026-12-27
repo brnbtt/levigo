@@ -139,7 +139,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), smooth_core::NAME, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     for (name, url, glyph) in PAGES {
@@ -240,6 +240,8 @@ mod tests {
         "Roundness",
         "For the button and the Windows key",
         "The rest of this page is about the Start menu of Smooth.",
+        "Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.",
+        "Made from Smooth by fursonek and its contributors. Free software under the GPL 3.0 licence, not connected with Microsoft.",
         "Win+1–9, Win+A, Win+N, Win+B, and Start if it is the one of Smooth",
         "Show hidden icons",
         "{} is watching",

@@ -24,5 +24,8 @@ pub mod usage;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 
-/// The one place the product name lives.
+/// The name of the original. The folder with the settings has it, and so do the copies that find each other by that folder, so the
+/// original and this version take turns with the same settings.
 pub const APP: &str = "Smooth";
+/// What this version calls itself.
+pub const NAME: &str = "smooth-v.orange";
