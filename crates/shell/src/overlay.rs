@@ -62,7 +62,7 @@ pub fn in_the_middle(w: &What) -> bool {
 }
 
 /// The tray icons take this much longer to open than other panels: they come all the way out of their arrow.
-const UNFOLD: f32 = 1.4;
+const UNFOLD: f32 = 1.9;
 
 /// How much of the bar a screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

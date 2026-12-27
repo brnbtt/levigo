@@ -392,8 +392,8 @@ impl Glass {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
-        fade(&self.root, Some(0.0), 1.0, time.mul_f32(0.6), Duration::ZERO)?;
-        zoom(&self.root, Some(0.3), 1.0, time)
+        evenly(&self.root, &[h!("Opacity")], Some(0.0), 1.0, time.mul_f32(0.6))?;
+        evenly(&self.root, &SIDES, Some(0.2), 1.0, time)
     }
     pub fn fold(&self, to: (f32, f32), time: Duration) -> Result<()> {
         self.pop_out(time)?;
@@ -401,7 +401,8 @@ impl Glass {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: to.0, Y: to.1, Z: 0.0 })?;
-        zoom(&self.root, None, 0.3, time)
+        evenly(&self.root, &[h!("Opacity")], None, 0.0, time)?;
+        evenly(&self.root, &SIDES, None, 0.2, time)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
@@ -470,6 +471,20 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
     SIDES.iter().try_for_each(|n| v.StartAnimation(n, &a))
+}
+
+/// Slow at both ends. What starts fast has all but arrived after a few frames, and then there is nothing to see of a way back.
+fn evenly(v: &impl Interface, names: &[&HSTRING], from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+    let v: Visual = v.cast()?;
+    let c = v.Compositor()?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    if let Some(f) = from {
+        a.InsertKeyFrame(0.0, f)?;
+    }
+    let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+    a.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+    a.SetDuration(span(time))?;
+    names.iter().try_for_each(|n| v.StartAnimation(n, &a))
 }
 
 /// Set one number of something that may be moving, at once. An animation surely takes the place of
