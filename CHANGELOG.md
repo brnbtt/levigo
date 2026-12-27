@@ -3,6 +3,10 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.2
+
+- The name is now levigo. Install it once by hand: it takes the place of smooth-v.orange and keeps your settings and your left island. Later versions are offered by the bar.
+
 ## 2026.12.1
 
 The first version of smooth-v.orange. What is different from Smooth 0.6.0:

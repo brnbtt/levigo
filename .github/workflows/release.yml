@@ -32,8 +32,8 @@ jobs:
       - run: cargo build --release --locked -p smooth-shell
       # Running copies refuse a program that answers anything else.
       - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "smooth-v.orange ${TAG#v}"
-      - run: mkdir out && cp target/release/smooth.exe notes.md out
+        run: test "$(target/release/levigo.exe --version | tr -d '\r')" = "levigo ${TAG#v}"
+      - run: mkdir out && cp target/release/levigo.exe notes.md out
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -54,4 +54,4 @@ jobs:
         with:
           name: release
       # Running copies look for a file of this name, and compare it with the sum GitHub works out.
-      - run: gh release create "$TAG" smooth.exe --verify-tag --title "smooth-v.orange ${TAG#v}" --notes-file notes.md
+      - run: gh release create "$TAG" levigo.exe --verify-tag --title "levigo ${TAG#v}" --notes-file notes.md

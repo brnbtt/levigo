@@ -4,9 +4,9 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from. Those of the original Smooth are refused, whatever their number.
-pub const REPO: &str = "brnbtt/smooth-v.orange";
+pub const REPO: &str = "brnbtt/levigo";
 /// The file of a release that is the program.
-const FILE: &str = "smooth.exe";
+const FILE: &str = "levigo.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -172,11 +172,11 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/brnbtt/smooth-v.orange/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/brnbtt/levigo/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
-                "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "browser_download_url": "https://github.com/brnbtt/smooth-v.orange/releases/download/v0.3.0/smooth.exe",
+                "name": "levigo.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "browser_download_url": "https://github.com/brnbtt/levigo/releases/download/v0.3.0/levigo.exe",
             }],
         });
         change(&mut v);
@@ -204,12 +204,12 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = "levigo-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/brnbtt/smooth-v.orange-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/brnbtt/smooth-v.orange/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/brnbtt/levigo-shell/releases/download/v0.3.0/levigo.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/brnbtt/levigo/releases/download/v0.3.0/levigo.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
@@ -218,7 +218,7 @@ mod tests {
             answer(|v| {
                 v["tag_name"] = "v9999.1.1".into();
                 v["html_url"] = format!("https://github.com/{repo}/releases/tag/v9999.1.1").into();
-                v["assets"][0]["browser_download_url"] = format!("https://github.com/{repo}/releases/download/v9999.1.1/smooth.exe").into();
+                v["assets"][0]["browser_download_url"] = format!("https://github.com/{repo}/releases/download/v9999.1.1/levigo.exe").into();
             })
         };
         assert_eq!(of("fursonek/smooth"), None);

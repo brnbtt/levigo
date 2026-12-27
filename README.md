@@ -1,5 +1,5 @@
-<h1 align="center">smooth-v.orange</h1>
-<p align="center">A bar of glass islands in place of the Windows 11 taskbar, that looks and behaves the way you set it.</p>
+<h1 align="center">levigo</h1>
+<p align="center">A bar of glass islands in place of the Windows 11 taskbar, that looks and behaves the way you set it.<br><em>Lèvigo</em> is Italian for “I smooth, I polish”.</p>
 <p align="center"><a href="#install">Install</a> · <a href="docs/LEFT-ISLAND.md">Build your own left island</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![The bar: widgets on the left, apps with badges, progress and a dot for each window in the middle, network, sound and clock on the right](docs/images/bar.png)
@@ -68,13 +68,13 @@ Each can be handed back to Windows under *Settings → Shortcuts*.
 
 ## Install
 
-Take `smooth.exe` from the [newest release](https://github.com/brnbtt/smooth-v.orange/releases/latest) and run it with `--install`. Or build it, with [Rust](https://rustup.rs) and the
+Take `levigo.exe` from the [newest release](https://github.com/brnbtt/levigo/releases/latest) and run it with `--install`. A copy of this fork under its earlier name, smooth-v.orange, is replaced and its settings stay. Or build it, with [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools:
 
 ```
 cargo build --release
-target\release\smooth.exe --try         beside the Windows taskbar, nothing hidden, no keys taken
-target\release\smooth.exe --install     copies it to your programs, with a shortcut
+target\release\levigo.exe --try         beside the Windows taskbar, nothing hidden, no keys taken
+target\release\levigo.exe --install     copies it to your programs, with a shortcut
 ```
 
 *Settings → General → Start with Windows* starts it when you sign in. To remove it, use *Installed apps* in Windows.
@@ -88,7 +88,7 @@ Settings are in `%LOCALAPPDATA%\Smooth`, the same folder the original Smooth use
 ## Your taskbar comes back
 
 What the taskbar was like is written down before it is hidden. A second, tiny process waits for the first: when that quits, crashes or is killed, the taskbar returns.
-Nothing is injected into other programs and no system file is changed. If all else fails, run `smooth --restore`.
+Nothing is injected into other programs and no system file is changed. If all else fails, run `levigo --restore`.
 
 ## Privacy
 

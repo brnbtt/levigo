@@ -164,7 +164,7 @@ pub fn announce(a: &App, text: &str) {
     if let Some(s) = a.screens.iter().find(|s| s.m.id == a.st.monitor) {
         let root: IRawElementProviderSimple = Root { win: s.input }.into();
         unsafe {
-            let _ = UiaRaiseNotificationEvent(&root, NotificationKind_Other, NotificationProcessing_ImportantMostRecent, &BSTR::from(text), &BSTR::from("smooth"));
+            let _ = UiaRaiseNotificationEvent(&root, NotificationKind_Other, NotificationProcessing_ImportantMostRecent, &BSTR::from(text), &BSTR::from("levigo"));
         }
     }
 }
@@ -230,7 +230,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
     }
     fn GetPropertyValue(&self, p: UIA_PROPERTY_ID) -> Result<VARIANT> {
         Ok(match p {
-            UIA_NamePropertyId => VARIANT::from(smooth_core::APP),
+            UIA_NamePropertyId => VARIANT::from(smooth_core::NAME),
             UIA_ControlTypePropertyId => VARIANT::from(UIA_PaneControlTypeId.0),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(true),
             _ => VARIANT::default(),

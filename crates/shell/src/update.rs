@@ -170,7 +170,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         smooth_platform::wins::end(pid);
     }
     let me = exe();
-    // smooth.old.exe → smooth.exe
+    // levigo.old.exe → levigo.exe
     let exe = me.with_extension("").with_extension("exe");
     if exe == me {
         return;
@@ -203,8 +203,8 @@ mod tests {
     use super::*;
     #[test]
     fn names_of_the_files() {
-        let exe = Path::new(r"C:\Some.folder\smooth.exe");
-        assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
+        let exe = Path::new(r"C:\Some.folder\levigo.exe");
+        assert_eq!(new(exe), Path::new(r"C:\Some.folder\levigo.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
     }
     /// Two updates in a row: the second one waits for the watch of the first to end.
@@ -251,14 +251,14 @@ mod tests {
     #[test]
     fn a_wrong_file_changes_nothing() {
         let d = Room::new("update");
-        let exe = d.0.join("smooth.exe");
+        let exe = d.0.join("levigo.exe");
         std::fs::write(&exe, "the old one").unwrap();
         // Words, half a program, and a whole one that is something else: this one, which knows no such option.
         let other = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         for b in [&b"not a program"[..], &other[..other.len() / 2], &other] {
             assert!(replace(&exe, b, &release(), false).is_err());
             assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
-            assert_eq!(d.names(), ["smooth.exe"]);
+            assert_eq!(d.names(), ["levigo.exe"]);
         }
     }
     /// Without the check before it Windows would have to refuse this file, and it must do so silently.
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn a_running_program_is_replaced_in_one_step() {
         let d = Room::new("swap");
-        let (exe, new, old) = (d.0.join("smooth.exe"), d.0.join("smooth.new.exe"), d.0.join("smooth.old.exe"));
+        let (exe, new, old) = (d.0.join("levigo.exe"), d.0.join("levigo.new.exe"), d.0.join("levigo.old.exe"));
         // Any program that waits.
         std::fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
         let mut p = Command::new(&exe).args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap();
@@ -284,7 +284,7 @@ mod tests {
         let _ = p.kill();
         let _ = p.wait();
         assert!(done.is_ok() && running);
-        assert_eq!((std::fs::read_to_string(&exe).unwrap().as_str(), d.names()), ("the new one", vec!["smooth.exe".to_string(), "smooth.old.exe".into()]));
+        assert_eq!((std::fs::read_to_string(&exe).unwrap().as_str(), d.names()), ("the new one", vec!["levigo.exe".to_string(), "levigo.old.exe".into()]));
         // And back.
         swap(&old, &exe, &new).unwrap();
         assert!(release::program(&std::fs::read(&exe).unwrap()));

@@ -4,7 +4,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 ## What this build changes
 
-This is smooth-v.orange, a personal version of [Smooth](https://github.com/fursonek/smooth). What differs from the original:
+This is levigo, a personal version of [Smooth](https://github.com/fursonek/smooth). What differs from the original:
 
 - **Three islands.** On the left `Island::Pill`: the widgets of `left-island.json` (`core/widgets.rs`, `shell/left.rs`, [LEFT-ISLAND.md](LEFT-ISLAND.md)), with what the pill has to say where the media are. In the
   middle the apps. On the right `Island::Status`: tray icons, one button for microphone, network and sound, and the clock. `layout::three` places them,
@@ -32,7 +32,8 @@ This is smooth-v.orange, a personal version of [Smooth](https://github.com/furso
   one is pointed at or the bar has just changed, never with calm or reduced motion, and not at all once the settings are closed.
 - **It updates from its own releases** (`release::REPO`), never from those of the original, and counts them by date: `2026.12.1` is the first of December 2026. The original's 0.7 would be lower, and is refused for its address anyway.
 - **It has a name of its own** (`NAME`) wherever the name is shown and in its folder, shortcut, startup and uninstall entries. The settings folder
-  keeps the name of the original (`APP`), so both use the same settings and only one of them runs at a time.
+  keeps the name of the original (`APP`), so both use the same settings and only one of them runs at a time: a running copy is found by its folder. Until 2026.12.1 the name
+  was smooth-v.orange; `install::leave_behind` removes what a copy of that name left in Windows.
 
 ## Rules
 
@@ -193,7 +194,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start (or `smooth --restore`) finds the file.
+3. If both die, the next start (or `levigo --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -269,20 +270,20 @@ process means nothing. An app counts as gone when its entry is, and only then do
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
+A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `levigo.exe` in this repository with a
 SHA-256 sum. The sum is the one GitHub works out for every uploaded file. Nothing is run before size and sum match and `release::program` has read the file as a whole
 program for 64-bit Windows: Windows would say that a file is not one in a window that waits for a click, so that window is switched off around the start as well. The sum guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
 A running program cannot be overwritten, but another file can take its name if its own has a second one. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `smooth-v.orange x.y.z`, the version it was announced as.
+1. The download goes next to the program as `levigo.new.exe`, and has to answer `--version` with `levigo x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program gets the second name `smooth.old.exe`, and the new one takes the name `smooth.exe` in a single step. There is a whole program under that name at every
+2. The program gets the second name `levigo.old.exe`, and the new one takes the name `levigo.exe` in a single step. There is a whole program under that name at every
    moment, also if the power goes. A drive without second names (FAT) needs two steps.
-3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+3. `levigo.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the old file takes the name back in the same way, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+4. The new copy deletes `levigo.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
@@ -307,8 +308,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 ## Trying things
 
-- `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `levigo --try` starts beside the taskbar and takes no keys.
+- `levigo --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.

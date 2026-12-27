@@ -22,7 +22,9 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\smooth-v.orange";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\levigo";
+/// What this version was called until 2026.12.1.
+const BEFORE: &str = "smooth-v.orange";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -54,11 +56,12 @@ fn forget_start(name: &str) {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, name);
     util::reg_delete(HKEY_CURRENT_USER, RUN, name);
 }
-/// Only one of them can run, so this one takes the place of the original.
+/// Only one of them can run, so this one takes the place of the others.
 fn start_with_windows(exe: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, NAME);
     util::reg_set_text(HKEY_CURRENT_USER, RUN, NAME, &format!("\"{}\"", exe.display()))?;
     forget_start(APP);
+    forget_start(BEFORE);
     Ok(())
 }
 
@@ -66,10 +69,10 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\smooth-v.orange")
+    folder("LOCALAPPDATA", r"Programs\levigo")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\smooth-v.orange.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\levigo.lnk")
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -84,13 +87,43 @@ fn stop(file: &Path) -> Done {
     Err(wrong(named(tr("Smooth is still running"))))
 }
 
+/// Where the copy with the earlier name was.
+fn earlier() -> PathBuf {
+    folder("LOCALAPPDATA", r"Programs").join(BEFORE).join("smooth.exe")
+}
+/// Remove what the copy with the earlier name has left in Windows, once this one is in place. The settings are in a folder both use.
+fn leave_behind(old: &Path, link: &Path, to: &Path) {
+    // A name given up is not started, also if it was switched off.
+    forget_start(BEFORE);
+    let _ = std::fs::remove_file(link);
+    util::reg_delete_tree(HKEY_CURRENT_USER, &REMOVE.replace(NAME, BEFORE));
+    let same = |p: &Path| p.canonicalize().is_ok_and(|p| old.canonicalize().is_ok_and(|o| o == p));
+    if let Ok(mut m) = read_settings() {
+        if line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_some_and(same)) {
+            m["statusLine"]["command"] = line_for(to).into();
+            let _ = write_settings(m);
+        }
+    }
+    crate::update::clean_beside(old);
+    // Its guard may need a moment to see that the bar has ended.
+    for _ in 0..50 {
+        if !old.exists() || std::fs::remove_file(old).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Only if nothing else is in it.
+    let _ = old.parent().map(std::fs::remove_dir);
+}
+
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let (from, to) = (exe(), home().join("levigo.exe"));
     if from != to {
         stop(&to)?;
+        stop(&earlier())?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
@@ -112,9 +145,10 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if starts(NAME) || starts(APP) {
+        if starts(NAME) || starts(APP) || starts(BEFORE) {
             start_with_windows(&to)?;
         }
+        leave_behind(&earlier(), &shortcut().with_file_name(format!("{BEFORE}.lnk")), &to);
         Command::new(&to).spawn().map_err(wrong)?;
     }
     Ok(())
@@ -122,7 +156,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth.exe");
+    let to = home().join("levigo.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -137,7 +171,7 @@ pub fn uninstall() -> Done {
     if ask(&named(tr("Remove Smooth from this computer?")), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    let to = home().join("levigo.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
@@ -226,6 +260,15 @@ fn copy(line: &str) -> Option<&Path> {
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
     (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
 }
+/// Runs in whatever shell Claude Code uses: forward slashes work in all of them.
+fn line_for(exe: &Path) -> String {
+    let path = util::short_path(exe).replace('\\', "/");
+    if path.contains(' ') {
+        format!("\"{path}\" {FLAG}")
+    } else {
+        format!("{path} {FLAG}")
+    }
+}
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
     let mut m = read_settings()?;
@@ -244,12 +287,9 @@ pub fn claude_setup() -> Result<(), String> {
     if p.exists() && !copy.exists() {
         std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
     }
-    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
-    let path = util::short_path(&exe()).replace('\\', "/");
-    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
     let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
     line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
+    line.insert("command".into(), line_for(&exe()).into());
     m.insert("statusLine".into(), line.into());
     write_settings(m)
 }
@@ -314,8 +354,70 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
-    use std::path::Path;
+    use super::*;
+    use windows::Win32::System::Registry::*;
+
+    /// A registry of the current user that is empty and goes away again, so that the real one is not touched.
+    struct Registry(HKEY, String);
+    impl Registry {
+        fn new() -> Registry {
+            let path = format!(r"Software\levigo-test-{}", std::process::id());
+            let mut k = HKEY::default();
+            unsafe {
+                RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(&path), &mut k).ok().unwrap();
+                RegOverridePredefKey(HKEY_CURRENT_USER, Some(k)).ok().unwrap();
+            }
+            Registry(k, path)
+        }
+    }
+    impl Drop for Registry {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RegOverridePredefKey(HKEY_CURRENT_USER, None);
+                let _ = RegCloseKey(self.0);
+            }
+            util::reg_delete_tree(HKEY_CURRENT_USER, &self.1);
+        }
+    }
+
+    #[test]
+    fn takes_the_place_of_the_earlier_name() {
+        let dir = std::env::temp_dir().join(format!("levigo move {}", std::process::id()));
+        let (home, claude) = (dir.join(BEFORE), dir.join("claude"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&claude).unwrap();
+        let (old, link, to) = (home.join("smooth.exe"), dir.join("old.lnk"), dir.join("levigo.exe"));
+        for p in [&old, &home.join("smooth.old.exe"), &link, &to] {
+            std::fs::write(p, "x").unwrap();
+        }
+        std::env::set_var("CLAUDE_CONFIG_DIR", &claude);
+        std::fs::write(claude_settings(), serde_json::json!({ "a": 1, "statusLine": { "command": line_for(&old) } }).to_string()).unwrap();
+        let entry = |name: &str| format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}");
+        let text = |path: &str, name: &str| util::reg_text(HKEY_CURRENT_USER, path, name);
+
+        let registry = Registry::new();
+        for name in [BEFORE, APP, "Another"] {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, name, "x.exe").unwrap();
+        }
+        util::reg_set_text(HKEY_CURRENT_USER, &entry(BEFORE), "DisplayName", BEFORE).unwrap();
+        util::reg_set_text(HKEY_CURRENT_USER, &entry(NAME), "DisplayName", NAME).unwrap();
+        assert!(starts(BEFORE) && !starts(NAME));
+        start_with_windows(&to).unwrap();
+        leave_behind(&old, &link, &to);
+        let runs = [BEFORE, APP, NAME, "Another"].map(|n| text(RUN, n).is_some());
+        let entries = [BEFORE, NAME].map(|n| text(&entry(n), "DisplayName").is_some());
+        // Again, with nothing left to remove.
+        leave_behind(&old, &link, &to);
+        let still = starts(NAME);
+        drop(registry);
+
+        let line = line_of(&read_settings().unwrap()).map(str::to_string);
+        std::env::remove_var("CLAUDE_CONFIG_DIR");
+        let gone = !home.exists() && !link.exists() && to.exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((runs, entries, still, gone), ([false, false, true, true], [false, true], true, true));
+        assert!(line.is_some_and(|l| l.contains("/levigo.exe") || l.to_lowercase().contains("/levigo")), "the status line");
+    }
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {

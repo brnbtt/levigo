@@ -29,4 +29,4 @@ pub use smooth_shapes::{color, geom, rect, Rect};
 /// original and this version take turns with the same settings.
 pub const APP: &str = "Smooth";
 /// What this version calls itself.
-pub const NAME: &str = "smooth-v.orange";
+pub const NAME: &str = "levigo";
