@@ -166,6 +166,11 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    /// For the pictures in the settings.
+    frames: os::frames::Frames,
+    frame: bool,
+    /// With `SMOOTH_FRAMES` set: when each of them was painted, and for how long.
+    timing: Option<Vec<(Instant, Duration)>>,
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
@@ -283,6 +288,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let link_frames = link.post(|()| Msg::Frame);
         let mut a = App {
             gfx,
             st,
@@ -293,6 +299,9 @@ impl App {
             host,
             to,
             screens: vec![],
+            frames: os::frames::Frames::new(link_frames),
+            frame: false,
+            timing: std::env::var_os("SMOOTH_FRAMES").map(|_| vec![]),
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -457,12 +466,19 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
-        if self.shown.settings.is_some() {
+        // Once for each picture of the screen, however much else is going on.
+        if std::mem::take(&mut self.frame) || !self.frames.running() {
+            let mut more = false;
             for s in self.screens.iter_mut().filter(|s| s.window && win::placed(s.input).is_some()) {
-                if let Some(t) = s.play(&self.st, self.motion, now) {
-                    next = Some(next.map_or(t, |n| n.min(t)));
+                more |= s.play(&self.st, self.motion, now).is_some();
+            }
+            if let Some(t) = &mut self.timing {
+                t.push((now, now.elapsed()));
+                if !more {
+                    write_timing(std::mem::take(t));
                 }
             }
+            self.frames.run(more);
         }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
@@ -955,6 +971,10 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::Frame => {
+                self.frames.answered();
+                self.frame = true;
+            }
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -2412,6 +2432,25 @@ impl App {
     /// Whose keyboard it was before a panel took it, or 0.
     pub fn before(&self) -> isize {
         self.before
+    }
+}
+
+/// How evenly the pictures in the settings came, for whoever wants to measure it.
+fn write_timing(v: Vec<(Instant, Duration)>) {
+    use std::io::Write;
+    if v.len() < 10 {
+        return;
+    }
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let mut gaps: Vec<f64> = v.windows(2).map(|w| ms(w[1].0 - w[0].0)).collect();
+    let mut paint: Vec<f64> = v.iter().map(|p| ms(p.1)).collect();
+    gaps.sort_by(f64::total_cmp);
+    paint.sort_by(f64::total_cmp);
+    let at = |v: &[f64], p: usize| v[v.len() * p / 100];
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file("frames.log")) {
+        let rate = (v.len() - 1) as f64 / (v[v.len() - 1].0 - v[0].0).as_secs_f64();
+        let _ =
+            writeln!(f, "{} pictures, {rate:.1} per second; interval {:.2} ms, 99% {:.2} ms; painting {:.2} ms, 99% {:.2} ms", v.len(), at(&gaps, 50), at(&gaps, 99), at(&paint, 50), at(&paint, 99));
     }
 }
 

@@ -59,6 +59,20 @@ fn main() {
                 wait(700);
                 audio::stop_listening();
             }
+            "frames" => {
+                // How far apart the pictures of the screen are, as the program hears of them.
+                let mut v = vec![];
+                let mut last = std::time::Instant::now();
+                for _ in 0..1200 {
+                    frames::wait();
+                    v.push(last.elapsed().as_secs_f64() * 1000.0);
+                    last = std::time::Instant::now();
+                }
+                v.remove(0);
+                let mean = v.iter().sum::<f64>() / v.len() as f64;
+                v.sort_by(f64::total_cmp);
+                println!("{:.1} per second; interval median {:.2} ms, 99% {:.2} ms, longest {:.2} ms", 1000.0 / mean, v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1]);
+            }
             "media" => {
                 let _tx = media::start(show("track"), show("players"));
                 wait(900);

@@ -20,7 +20,8 @@ pub enum Scene {
     Theme(Theme),
     Glass(Glass),
     Style(MotionStyle),
-    Speed(MotionSpeed),
+    /// What a screenshot does to the island on the left.
+    Events(Events),
     Edge(Edge),
     Sides(bool),
     /// Whether windows go behind the islands.
@@ -68,7 +69,7 @@ impl Look {
             on(!b.reserve_space || b.hide != Hide::Never),
             b.icon_size,
             on(b.hide == Hide::Always),
-            0.0,
+            b.padding,
             x[0],
             x[1],
             x[2],
@@ -165,6 +166,12 @@ fn bar(p: &Painter, c: &Palette, r: Rect, y: f32, apart: f32, t: &Tones) {
         }
     }
 }
+/// Two readings, as they stand on the island on the left.
+fn readings(p: &Painter, c: &Palette, q: Rect, t: &Tones) {
+    p.ring(q.x + 17.0, q.cy(), 6.5, 2.0, 0.62, c.accent, t.faint);
+    p.fill(rect(q.x + 29.0, q.cy() - 1.7, 16.0, 3.4), 1.7, t.ink);
+    p.chart(rect(q.x + 54.0, q.cy() - 7.0, 28.0, 14.0), &[0.2, 0.4, 0.3, 0.7, 0.45, 0.85, 0.5], 1.4, c.accent, true);
+}
 fn dots(q: Rect, n: usize) -> Vec<f32> {
     (0..n).map(|i| q.cx() + (i as f32 - (n as f32 - 1.0) / 2.0) * 7.0).collect()
 }
@@ -198,7 +205,7 @@ pub fn draw(p: &mut Painter, st: &State, s: Scene, t: f32, look: &Look, ctx: Ctx
     let c = st.pal;
     let here = tones(c.dark);
     let q = 10.0;
-    if !matches!(s, Scene::Theme(_) | Scene::Style(_) | Scene::Speed(_) | Scene::Badge(_)) {
+    if !matches!(s, Scene::Theme(_) | Scene::Badge(_)) {
         backdrop(p, st, r, if s.live() { 18.0 } else { q });
     }
     match s {
@@ -225,60 +232,127 @@ pub fn draw(p: &mut Painter, st: &State, s: Scene, t: f32, look: &Look, ctx: Ctx
             }
         }
         Scene::Glass(g) => {
-            let ball = (r.x + r.w * (0.5 + 0.38 * (TAU * t).sin()), r.cy() + 4.0);
-            let pane = r.center(r.w * 0.62, r.h * 0.5);
-            p.circle(ball.0, ball.1, 13.0, c.accent);
-            p.circle(ball.0, ball.1, 13.0, Color::WHITE.alpha(0.25));
+            // A window passes behind an island, and the island shows it, or the wallpaper, or nothing.
+            p.clip(r);
+            let w = r.w * 0.46;
+            let x = r.x + (r.w - w) * (0.5 + 0.5 * (TAU * t).sin());
+            let win = rect(x, r.y + 10.0, w, r.h - 4.0);
+            window(p, win, 6.0, &here);
+            let picture = rect(win.x + 8.0, win.y + 34.0, win.w - 16.0, win.h);
+            let col = [c.accent, c.warn, c.good];
+            for (i, a) in picture.columns(3, 0.0).into_iter().enumerate() {
+                p.fill(a, 0.0, col[i]);
+            }
+            let q = rect(r.x + 14.0, r.bottom() - 42.0, r.w - 28.0, 30.0);
             match g {
                 Glass::Live => {
-                    // What is behind shows, blurred.
-                    p.fill(pane, 14.0, here.glass.alpha(0.55));
-                    p.clip(pane.inset(3.0, 3.0));
-                    for i in 0..6 {
-                        p.circle(ball.0, ball.1, 26.0 - i as f32 * 3.6, c.accent.alpha(0.13));
+                    // The same window, out of focus.
+                    p.fill(q, 15.0, here.glass);
+                    p.clip(q.inset(2.0, 2.0));
+                    for (i, a) in picture.columns(3, 0.0).into_iter().enumerate() {
+                        for d in 0..7 {
+                            let far = 21.0 - d as f32 * 6.0;
+                            p.fill(rect(a.x - far, q.y, a.w + 2.0 * far, q.h), 12.0, col[i].alpha(0.10));
+                        }
                     }
                     p.unclip();
+                    p.fill(q, 15.0, here.glass.alpha(0.45));
                 }
-                Glass::Wallpaper => p.fill(pane, 14.0, here.glass.mix(c.accent, 0.35)),
-                Glass::Solid => p.fill(pane, 14.0, here.glass),
+                Glass::Wallpaper => {
+                    p.fill(q, 15.0, here.glass);
+                    p.fill_gradient(q, 15.0, &[(0.0, c.accent.alpha(0.42)), (1.0, c.accent.mix(rgb(0xb0688c), 0.6).alpha(0.42))], true);
+                }
+                Glass::Solid => p.fill(q, 15.0, here.glass),
             }
-            p.stroke(pane, 14.0, 1.0, here.faint);
-            p.fill(rect(pane.x + 14.0, pane.cy() - 5.0, pane.w * 0.5, 3.0), 1.5, here.ink);
-            p.fill(rect(pane.x + 14.0, pane.cy() + 2.0, pane.w * 0.34, 3.0), 1.5, here.faint);
+            p.stroke(q, 15.0, 1.0, here.faint);
+            readings(p, &c, q, &here);
+            p.unclip();
         }
         Scene::Style(m) => {
-            p.fill(r, q, c.well);
-            let f = |x: f32| match m {
-                // Past where it is going, and back.
-                MotionStyle::Springy => 1.0 - (-6.0 * x).exp() * (11.0 * x).cos(),
-                MotionStyle::Calm => 1.0 - (1.0 - x).powi(4),
+            // An app is opened: its icon and its panel move with the springs the real ones have, at the speed that is set.
+            let speed = match st.cfg.look.speed {
+                MotionSpeed::Relaxed => smooth_motion::Speed::Relaxed,
+                MotionSpeed::Normal => smooth_motion::Speed::Normal,
+                MotionSpeed::Snappy => smooth_motion::Speed::Snappy,
             };
-            let a = r.inset(18.0, 20.0);
-            let line: Vec<f32> = (0..=16).map(|i| f(i as f32 / 16.0) / 1.35).collect();
-            p.fill(rect(a.x, a.bottom() - a.h / 1.35, a.w, 1.0), 0.0, c.line);
-            p.chart(a, &line, 2.0, c.accent, true);
-            let x = if t == 0.0 { 1.0 } else { (t * 1.25).min(1.0) };
-            p.circle(a.x + a.w * x, a.bottom() - a.h * f(x) / 1.35, 5.5, c.text);
-        }
-        Scene::Speed(m) => {
-            p.fill(r, q, c.well);
-            let fast = match m {
-                MotionSpeed::Relaxed => 1.0,
-                MotionSpeed::Normal => 1.6,
-                MotionSpeed::Snappy => 2.8,
+            let style = if m == MotionStyle::Calm { smooth_motion::Style::Calm } else { smooth_motion::Style::Springy };
+            let motion = smooth_motion::Motion { style, speed, ..Default::default() };
+            let secs = t * crate::surface::ROUND.as_secs_f32();
+            let on = |s: Option<smooth_motion::Spring>, from: f32, to: f32, at: f32| s.map_or(to, |s| s.sample(from, 0.0, to, (secs - at).max(0.0)).0);
+            let (open, shut) = (0.45, 1.75);
+            let k = match () {
+                // At rest it is open.
+                _ if t == 0.0 => 1.0,
+                _ if secs < 0.25 => 1.0 - on(motion.retreat(), 0.0, 1.0, 0.0),
+                _ if secs < shut => on(motion.panel(), 0.0, 1.0, open),
+                _ => 1.0 - on(motion.retreat(), 0.0, 1.0, shut) + on(motion.panel(), 0.0, 1.0, 2.1),
             };
-            let a = r.inset(18.0, 0.0);
-            let x = 1.0 - (1.0 - (t * fast).min(1.0)).powi(3);
-            let x = if t == 0.0 { 0.72 } else { x };
-            let head = a.x + 14.0 + (a.w - 28.0) * x;
-            p.fill(rect(a.x, r.cy() - 1.0, a.w, 2.0), 1.0, c.line);
-            // The faster, the longer its trail.
-            let n = (fast * 3.0) as usize;
-            for i in (1..=n).rev() {
-                let d = i as f32 * 6.0;
-                p.fill(rect(head - 13.0 - d, r.cy() - 8.0, 26.0, 16.0), 8.0, c.accent.alpha(0.30 * (1.0 - i as f32 / (n + 1) as f32)));
+            let hop = motion.hop().as_secs_f32();
+            // Which also tells the two apart at rest.
+            let high = if t == 0.0 && hop > 0.0 {
+                8.0
+            } else if hop > 0.0 && t > 0.0 && secs > open - 0.1 {
+                (PI * ((secs - open + 0.1) / hop).min(1.0)).sin() * 11.0
+            } else {
+                0.0
+            };
+            let q = r.center(108.0, 0.0);
+            let q = rect(q.x, r.bottom() - 27.0, q.w, 20.0);
+            p.clip(r);
+            if k > 0.02 {
+                let (w, h) = (118.0 * k, 50.0 * k);
+                let a = rect(q.cx() - w / 2.0, q.y - 5.0 - h, w, h);
+                p.fill(a, (11.0 * k).min(h / 2.0), here.glass);
+                p.clip(a);
+                p.fill(rect(a.x + 11.0, a.y + 11.0, 52.0, 4.0), 2.0, here.ink);
+                for (i, w) in [96.0, 78.0, 88.0].into_iter().enumerate() {
+                    p.fill(rect(a.x + 11.0, a.y + 21.0 + i as f32 * 8.0, w, 3.0), 1.5, here.faint);
+                }
+                p.unclip();
             }
-            p.fill(rect(head - 13.0, r.cy() - 8.0, 26.0, 16.0), 8.0, c.accent);
+            p.fill(q, 10.0, here.glass);
+            for (i, x) in (0..4).map(|i| (i, q.cx() + (i as f32 - 1.5) * 21.0)) {
+                let up = if i == 1 { high } else { 0.0 };
+                p.fill(rect(x - 5.5, q.cy() - 5.5 - up, 11.0, 11.0), 3.2, [c.good, c.accent, c.warn, here.ink][i]);
+            }
+            p.unclip();
+        }
+        Scene::Events(e) => {
+            let q = rect(r.x + 12.0, r.bottom() - 40.0, 0.0, 28.0);
+            let (least, most) = (92.0, 92.0 + 78.0);
+            // It comes, stays, and goes again.
+            let there = if t == 0.0 { 1.0 } else { step(t, 0.18, 0.34) - step(t, 0.84, 0.97) };
+            let (shown, fly) = match e {
+                Events::Subtle => (if t == 0.0 { 1.0 } else { step(t, 0.28, 0.42) - step(t, 0.82, 0.90) }, 1.0),
+                Events::Lively => (if t == 0.0 || t > 0.44 { 1.0 - step(t, 0.82, 0.90) } else { 0.0 }, if t == 0.0 { 0.45 } else { step(t, 0.16, 0.44) }),
+            };
+            p.clip(r);
+            window(p, rect(r.x + r.w * 0.30, r.y + 8.0, r.w * 0.62, r.h * 0.62), 6.0, &here);
+            let q = rect(q.x, q.y, least + (most - least) * there, q.h);
+            p.fill(q, 14.0, here.glass);
+            p.clip(q);
+            readings(p, &c, rect(q.x, q.y, least, q.h), &here);
+            let place = rect(q.x + least + 2.0, q.y + 5.0, 28.0, 18.0);
+            if there > 0.05 {
+                let ink = |v: Color| v.alpha(v.a * shown);
+                p.fill(rect(place.right() + 7.0, q.cy() - 5.0, 32.0, 3.5), 1.7, ink(here.ink));
+                p.fill(rect(place.right() + 7.0, q.cy() + 2.0, 24.0, 3.0), 1.5, ink(here.faint));
+            }
+            p.unclip();
+            let shot = |p: &Painter, a: Rect, v: f32| {
+                p.fill(a, 4.0, here.window.alpha(v));
+                p.fill(rect(a.x, a.y, a.w, a.h * 0.55), 4.0, c.accent.alpha(0.8 * v));
+                p.stroke(a, 4.0, 1.0, here.ink.alpha(here.ink.a * v));
+            };
+            if e == Events::Lively && fly < 1.0 && (t == 0.0 || t > 0.1) {
+                // From where the pointer is into its place, getting smaller.
+                let from = rect(r.x + r.w * 0.52, r.y + 14.0, 72.0, 46.0);
+                let mix = |a: f32, b: f32| a + (b - a) * fly;
+                shot(p, rect(mix(from.x, place.x), mix(from.y, place.y), mix(from.w, place.w), mix(from.h, place.h)), 1.0);
+            } else if there > 0.05 {
+                shot(p, place, shown);
+            }
+            p.unclip();
         }
         Scene::Edge(e) => {
             let bottom = e == Edge::Bottom;
@@ -404,7 +478,7 @@ pub fn draw(p: &mut Painter, st: &State, s: Scene, t: f32, look: &Look, ctx: Ctx
 fn desk(p: &mut Painter, c: &Palette, r: Rect, l: &Look, ctx: Ctx, tone: &Tones) {
     let k = r.w / ctx.w;
     let (top, margin) = (l.0[0], l.0[8] * k);
-    let h = 46.0 * k;
+    let (h, slot) = ((38.0 + 8.0 * l.0[13]) * k, (34.0 + 8.0 * l.0[13]) * k);
     // The bar is in the lower half of the picture, or in the upper one.
     let y = (r.bottom() - margin - h) * (1.0 - top) + (r.y + margin) * top;
     let strip = (h + margin * 2.0) * (1.0 - l.0[10]);
@@ -423,9 +497,9 @@ fn desk(p: &mut Painter, c: &Palette, r: Rect, l: &Look, ctx: Ctx, tone: &Tones)
         island(p, c, q, l.0[1 + i], l, k);
         if i == 1 {
             let size = l.0[11] * k;
-            let n = ((w - 4.0) / (42.0 * k)).floor().max(1.0) as usize;
+            let n = ((w - 4.0) / slot).floor().max(1.0) as usize;
             for j in 0..n {
-                let x = q.cx() + (j as f32 - (n as f32 - 1.0) / 2.0) * 42.0 * k;
+                let x = q.cx() + (j as f32 - (n as f32 - 1.0) / 2.0) * slot;
                 p.fill(rect(x - size / 2.0, q.cy() - size / 2.0, size, size), size * 0.28, [c.accent, c.good, c.warn, tone.ink][j % 4]);
             }
         } else {
@@ -443,8 +517,9 @@ fn desk(p: &mut Painter, c: &Palette, r: Rect, l: &Look, ctx: Ctx, tone: &Tones)
 fn row(p: &mut Painter, st: &State, r: Rect, l: &Look, ctx: Ctx) {
     let c = st.pal;
     let (gap, margin) = (l.0[7], l.0[8]);
-    let h = 46.0;
-    let w = [168.0, 150.0, 152.0];
+    let (h, slot) = (38.0 + 8.0 * l.0[13], 34.0 + 8.0 * l.0[13]);
+    // Tighter or wider on both sides of each.
+    let w = [168.0, 150.0, 152.0].map(|w| w + 24.0 * (l.0[13] - 1.0));
     let all = w.iter().sum::<f32>() + gap * 2.0;
     let top = l.0[0];
     let y = (r.bottom() - margin - h) * (1.0 - top) + (r.y + margin) * top;
@@ -458,14 +533,14 @@ fn row(p: &mut Painter, st: &State, r: Rect, l: &Look, ctx: Ctx) {
         island(p, &c, q, l.0[1 + i], l, 1.0);
         match i {
             0 => {
-                p.ring(q.x + 26.0, q.cy(), 10.0, 2.4, 0.62, c.accent, c.track);
-                p.text("62%", rect(q.x + 45.0, q.y, 50.0, h), Ui::style(13.0, 600, c.text, Align::Left));
+                p.ring(q.x + 14.0 + 12.0 * l.0[13], q.cy(), 10.0, 2.4, 0.62, c.accent, c.track);
+                p.text("62%", rect(q.x + 14.0 + 12.0 * l.0[13] + 19.0, q.y, 50.0, h), Ui::style(13.0, 600, c.text, Align::Left));
                 p.chart(rect(q.right() - 68.0, q.y + 14.0, 50.0, h - 28.0), &[0.2, 0.35, 0.3, 0.6, 0.45, 0.8, 0.5, 0.4], 1.6, c.accent, true);
             }
             1 => {
                 for (j, col) in [c.accent, c.good, c.warn].into_iter().enumerate() {
                     let s = l.0[11];
-                    let m = rect(q.x + 33.0 + j as f32 * 42.0 - s / 2.0, q.cy() - s / 2.0, s, s);
+                    let m = rect(q.cx() + (j as f32 - 1.0) * slot - s / 2.0, q.cy() - s / 2.0, s, s);
                     p.fill(m, s * 0.28, col);
                 }
             }

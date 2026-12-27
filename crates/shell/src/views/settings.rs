@@ -540,14 +540,18 @@ fn rows(l: &mut List, p: Page) {
             l.with(g::TEXT).field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             let now = cfg.look.style;
-            l.cards(tr("Character"), "", &[(tr("Springy"), MotionStyle::Springy), (tr("Calm"), MotionStyle::Calm)].map(|(n, s)| card(n, now == s, Scene::Style(s), move |c| c.look.style = s)));
-            let now = cfg.look.speed;
             l.cards(
-                tr("Speed"),
+                tr("When something opens"),
                 "",
-                &[(tr("Relaxed"), MotionSpeed::Relaxed), (tr("Normal"), MotionSpeed::Normal), (tr("Snappy"), MotionSpeed::Snappy)]
-                    .map(|(n, s)| card(n, now == s, Scene::Speed(s), move |c| c.look.speed = s)),
+                &[(tr("Springy"), MotionStyle::Springy), (tr("Calm"), MotionStyle::Calm)].map(|(n, s)| card(n, now == s, Scene::Style(s), move |c| c.look.style = s)),
             );
+            let now = cfg.look.events;
+            l.cards(
+                tr("When something happens"),
+                tr("Songs, copies, screenshots and notifications on the left island"),
+                &[(tr("Subtle"), Events::Subtle), (tr("Lively"), Events::Lively)].map(|(n, e)| card(n, now == e, Scene::Events(e), move |c| c.look.events = e)),
+            );
+            l.with(g::TIMER).pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.with(g::TEXT).toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.with(g::PICTURE).toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {

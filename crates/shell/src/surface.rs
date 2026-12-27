@@ -71,10 +71,8 @@ struct Stage {
     moving: bool,
 }
 /// Once round.
-const ROUND: Duration = Duration::from_millis(2600);
+pub const ROUND: Duration = Duration::from_millis(2600);
 const GLIDE: Duration = Duration::from_millis(420);
-/// Between two pictures. More would not be seen, and these are painted by the processor.
-const FRAME: Duration = Duration::from_millis(33);
 
 impl Stage {
     fn new(cx: &Cx, host: &ContainerVisual, at: Rect, scene: Scene) -> Result<Stage> {
@@ -91,7 +89,7 @@ impl Stage {
     fn paint(&self, cx: &Cx, phase: f32, look: &Look) -> Result<()> {
         self.layer.paint(self.at.w, self.at.h, cx.scale, |p| scenes::draw(p, cx.st, self.scene, phase, look, cx.ctx))
     }
-    /// The next picture, if there is one, and when to come again. `shown`: somebody points at it.
+    /// The next picture, if there is one, and whether there will be another: then at the next picture of the screen. `shown`: somebody points at it.
     fn play(&mut self, cx: &Cx, now: Instant, shown: bool) -> Result<Option<Instant>> {
         // Whoever wants it calm gets pictures that stand still.
         let still = cx.motion.reduced || cx.motion.style == smooth_motion::Style::Calm;
@@ -108,7 +106,7 @@ impl Stage {
             let t = t(self);
             self.moving = t < 1.0;
             self.paint(cx, 0.0, &self.from.towards(&self.to, t))?;
-            return Ok(self.moving.then_some(now + FRAME));
+            return Ok(self.moving.then_some(now));
         }
         if still {
             return Ok(None);
@@ -127,7 +125,7 @@ impl Stage {
         self.moving = now < self.until;
         let phase = if self.moving { (now.duration_since(self.began).as_secs_f32() / ROUND.as_secs_f32()).fract() } else { 0.0 };
         self.paint(cx, phase, &self.to)?;
-        Ok(self.moving.then_some(now + FRAME))
+        Ok(self.moving.then_some(now))
     }
 }
 /// Match the stages with the pictures a view declared. A choice made changes none of them.
