@@ -24,7 +24,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{signin, taskbar, util};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -101,8 +101,14 @@ fn run(trial: bool) {
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
+        let replaces = smooth_core::config::Config::load(&app::file("config.toml")).general.replace_taskbar;
+        if replaces && var("SMOOTH_TEST").is_none() {
+            signin::begin();
+        }
         // A copy that did not end properly may have left the taskbar hidden.
-        taskbar::give_back(PATIENCE);
+        if !signin::ahead() {
+            taskbar::give_back(PATIENCE);
+        }
         guard::start();
     }
     let before = std::panic::take_hook();

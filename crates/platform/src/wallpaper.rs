@@ -7,6 +7,10 @@ use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::*;
 
 fn desktop() -> Result<IDesktopWallpaper> {
+    // It lives in Explorer, and asking for it would start one.
+    if crate::signin::ahead() {
+        return Err(windows::Win32::Foundation::E_FAIL.into());
+    }
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
 }
 

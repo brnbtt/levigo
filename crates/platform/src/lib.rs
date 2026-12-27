@@ -14,6 +14,7 @@ pub mod notify;
 pub mod perf;
 pub mod power;
 pub mod privacy;
+pub mod signin;
 pub mod sqlite;
 pub mod startmenu;
 pub mod stats;

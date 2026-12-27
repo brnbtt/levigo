@@ -46,6 +46,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// This program was there before Explorer. Has it come?
+    Explorer,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -352,6 +354,9 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        if !run.trial && !run.hands_off {
+            os::signin::log("the bar is on the screen");
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -629,6 +634,14 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Explorer if os::signin::ahead() => self.after(Tick::Explorer, 50),
+            Tick::Explorer => {
+                for s in &mut self.screens {
+                    s.forget_strip();
+                }
+                self.take_over();
+                self.wallpaper();
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -1370,7 +1383,12 @@ impl App {
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
-            tray::start(self.link.post(Msg::Tray));
+            // Explorer would take a window of that name for a taskbar of its own, and not start as one.
+            if os::signin::ahead() {
+                self.after(Tick::Explorer, 50);
+            } else {
+                tray::start(self.link.post(Msg::Tray));
+            }
         } else if on {
             tray::stop();
             taskbar::give_back(Duration::ZERO);

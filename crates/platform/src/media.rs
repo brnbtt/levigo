@@ -227,6 +227,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
+        crate::signin::wait();
         let Ok(m) = Manager::RequestAsync().and_then(|a| a.join()) else { return };
         let send = own.clone();
         let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {

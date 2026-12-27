@@ -361,6 +361,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("network", move || {
+        crate::signin::wait();
         let send = own.clone();
         let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
             let _ = send.send(Cmd::Refresh);

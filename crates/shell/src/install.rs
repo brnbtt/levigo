@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::{APP, NAME};
-use smooth_platform::{apps, taskbar, util};
+use smooth_platform::{apps, signin, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -38,12 +38,20 @@ pub fn named(text: &str) -> String {
     text.replace(APP, NAME)
 }
 
+/// Tasks are not in the registry a test puts aside, so tests have names of their own.
+fn task(name: &str) -> String {
+    if cfg!(test) {
+        format!("levigo-test-{}-{name}", std::process::id())
+    } else {
+        name.into()
+    }
+}
 fn starts(name: &str) -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, name).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, name).is_some()
 }
 pub fn autostart() -> bool {
-    starts(NAME)
+    signin::task_on(&task(NAME)) || starts(NAME)
 }
 pub fn set_autostart(on: bool) -> Done {
     if on {
@@ -53,13 +61,19 @@ pub fn set_autostart(on: bool) -> Done {
     Ok(())
 }
 fn forget_start(name: &str) {
+    signin::task_delete(&task(name));
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, name);
     util::reg_delete(HKEY_CURRENT_USER, RUN, name);
 }
 /// Only one of them can run, so this one takes the place of the others.
 fn start_with_windows(exe: &Path) -> Done {
+    // A task starts at once, before the Windows taskbar. Where that is not allowed there is the list everybody uses, which waits.
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, NAME);
-    util::reg_set_text(HKEY_CURRENT_USER, RUN, NAME, &format!("\"{}\"", exe.display()))?;
+    if signin::task_set(&task(NAME), &exe.display().to_string()).is_ok() {
+        util::reg_delete(HKEY_CURRENT_USER, RUN, NAME);
+    } else {
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, NAME, &format!("\"{}\"", exe.display()))?;
+    }
     forget_start(APP);
     forget_start(BEFORE);
     Ok(())
@@ -145,7 +159,7 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if starts(NAME) || starts(APP) || starts(BEFORE) {
+        if autostart() || starts(APP) || starts(BEFORE) {
             start_with_windows(&to)?;
         }
         leave_behind(&earlier(), &shortcut().with_file_name(format!("{BEFORE}.lnk")), &to);
@@ -163,6 +177,10 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    // Until 2026.12.2 it was in the list that waits.
+    if starts(NAME) {
+        let _ = start_with_windows(&to);
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -171,6 +189,7 @@ pub fn uninstall() -> Done {
     if ask(&named(tr("Remove Smooth from this computer?")), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let to = home().join("levigo.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
@@ -395,6 +414,7 @@ mod tests {
         let entry = |name: &str| format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}");
         let text = |path: &str, name: &str| util::reg_text(HKEY_CURRENT_USER, path, name);
 
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let registry = Registry::new();
         for name in [BEFORE, APP, "Another"] {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, name, "x.exe").unwrap();
@@ -404,18 +424,24 @@ mod tests {
         assert!(starts(BEFORE) && !starts(NAME));
         start_with_windows(&to).unwrap();
         leave_behind(&old, &link, &to);
+        let signin_allowed = signin::task_on(&task(NAME));
         let runs = [BEFORE, APP, NAME, "Another"].map(|n| text(RUN, n).is_some());
         let entries = [BEFORE, NAME].map(|n| text(&entry(n), "DisplayName").is_some());
         // Again, with nothing left to remove.
         leave_behind(&old, &link, &to);
-        let still = starts(NAME);
+        let still = autostart();
+        set_autostart(false).unwrap();
+        let off = !autostart();
+        // Where tasks are not allowed it is in the list instead, but never in both.
+        let once = runs[2] != signin_allowed;
         drop(registry);
 
         let line = line_of(&read_settings().unwrap()).map(str::to_string);
         std::env::remove_var("CLAUDE_CONFIG_DIR");
         let gone = !home.exists() && !link.exists() && to.exists();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!((runs, entries, still, gone), ([false, false, true, true], [false, true], true, true));
+        assert!(once && off);
+        assert_eq!(([runs[0], runs[1], runs[3]], entries, still, gone), ([false, false, true], [false, true], true, true));
         assert!(line.is_some_and(|l| l.contains("/levigo.exe") || l.to_lowercase().contains("/levigo")), "the status line");
     }
 

@@ -265,6 +265,7 @@ pub fn apps(link: &Link) {
     thread("apps", move || {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
+        os::signin::wait();
         let mut v = os::apps::installed();
         for g in os::apps::steam() {
             // Keep the Start shortcut and let the manifest supply the game folder.

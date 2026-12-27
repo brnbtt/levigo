@@ -135,6 +135,16 @@ pub fn finish(time: Duration) -> bool {
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 
+/// Write down how the taskbar was, unless that is known already. Whether there is a note afterwards.
+pub(crate) fn remember(state: u32) -> bool {
+    hidden() || smooth_core::store::write_atomic(&note(), state.to_string().as_bytes()).is_ok()
+}
+/// Explorer has read the registry. From now on it says again what the note says.
+pub(crate) fn unremark() {
+    if let Some(s) = std::fs::read_to_string(note()).ok().and_then(|t| t.trim().parse().ok()) {
+        crate::signin::as_it_was(s);
+    }
+}
 pub fn hidden() -> bool {
     note().exists()
 }
@@ -185,6 +195,8 @@ pub fn give_back(time: Duration) {
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
     let Ok(t) = std::fs::read_to_string(note()) else { return };
+    // Also if this program ended before Explorer had come.
+    unremark();
     let bars = explorer_bars();
     if bars.is_empty() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
