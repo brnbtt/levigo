@@ -166,7 +166,10 @@ impl App {
             Grab::Window => {}
             Grab::Sheet(gx, gy) => {
                 let (gx, gy) = (*gx, *gy);
-                self.st.sheet_at = self.screens[n].carry_sheet(&self.st, x - gx, y - gy).or(self.st.sheet_at);
+                let s = &mut self.screens[n];
+                let to = (sx - (gx * s.scale) as i32, sy - (gy * s.scale) as i32);
+                win::put(s.input, to.0, to.1);
+                s.moved_to(to);
             }
         }
     }
@@ -186,13 +189,13 @@ impl App {
             let (x, y) = s.point(x - s.m.x, y - s.m.y);
             s.hit(&self.st, x, y).is_some()
         };
-        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
+        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().filter(|s| !s.window).any(glass);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
             self.aside();
-            for s in &mut self.screens {
+            for s in self.screens.iter_mut().filter(|s| !s.window) {
                 if s.haul(&self.st, self.motion, Some(&c), 0).is_err() {
                     self.dirty |= topic::VIEW;
                 }
@@ -345,21 +348,7 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
-        if slot == Slot::Sheet && !self.panel().is_some_and(in_the_middle) {
-            // Back to the settings from what was opened over them, or from another window.
-            if self.panel().is_some() {
-                self.close(false);
-            }
-            if !self.run.hands_off {
-                let front = wins::foreground();
-                if !self.screens.iter().any(|s| s.input == front) {
-                    self.settings_before = front;
-                }
-                if front != h {
-                    win::focus(h);
-                }
-            }
-        } else if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
@@ -486,7 +475,7 @@ impl App {
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Window => self.drop_window(),
             // Those who read the screen aloud learn where it is now.
-            Grab::Sheet(..) => self.dirty |= topic::VIEW,
+            Grab::Sheet(..) => self.settle_window(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -819,7 +808,7 @@ impl App {
                         self.dirty |= topic::VIEW;
                     }
                     _ if self.shown.panel.is_some() => self.close(true),
-                    _ => self.close_settings(true),
+                    _ => self.close_settings(),
                 }
                 return;
             }
@@ -1236,7 +1225,7 @@ impl App {
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();
-            if !self.screens.iter().any(|s| s.input == front) {
+            if !self.ours(front) {
                 self.before = front;
             }
             win::focus(h);

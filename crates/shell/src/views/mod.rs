@@ -203,6 +203,8 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Menu(_) | What::Overflow => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
+        // As Windows rounds a window.
+        What::Settings(_) => 8.0,
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0 * round.panels,
         _ => 28.0 * round.panels,
     }

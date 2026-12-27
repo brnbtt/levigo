@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{in_the_corner, in_the_middle, Slot};
+use crate::overlay::{in_the_corner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -65,7 +65,8 @@ impl App {
                 }
             }
             // The button of the settings, unless something else has taken their place.
-            Act::Close if at.slot == Slot::Sheet && !self.panel().is_some_and(in_the_middle) => self.close_settings(true),
+            Act::Close if self.is_window(at.monitor) => self.close_settings(),
+            Act::Minimize => crate::win::minimize(at.monitor),
             Act::Close => self.close(true),
             Act::Start if self.st.start_menu() == StartMenu::Smooth => self.act(Act::Toggle(What::Start), at),
             Act::Start => {

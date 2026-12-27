@@ -281,6 +281,7 @@ pub enum Act {
     Claude(Claude),
     Update,
     LookForUpdate,
+    Minimize,
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -419,7 +420,6 @@ pub struct State {
     /// The widget the settings show in full.
     pub picked: Option<usize>,
     /// Where the settings were taken, until the end of this run.
-    pub sheet_at: Option<(f32, f32)>,
     /// The first lines of the files on it.
     pub texts: HashMap<String, String>,
     pub look: os::util::SystemLook,
@@ -538,7 +538,6 @@ impl State {
             left: Layout::before(&cfg.bar),
             left_error: None,
             picked: None,
-            sheet_at: None,
             texts: Default::default(),
             cfg,
             look,

@@ -77,11 +77,6 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// In the middle, or where it was taken, but never out of reach.
-pub fn placed(ctx: Ctx, s: (f32, f32), at: Option<(f32, f32)>) -> Rect {
-    let Some((x, y)) = at else { return middle(ctx, s) };
-    // Enough of its top stays on the screen to take it back.
-    rect(x.clamp(120.0 - s.0, (ctx.w - 120.0).max(0.0)).round(), y.clamp(0.0, (ctx.h - 60.0).max(0.0)).round(), s.0, s.1)
-}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -212,15 +207,6 @@ mod tests {
             assert_eq!((v[1].1.x - v[0].1.right(), ctx.h - v[0].1.bottom()), (gap, margin));
             assert_eq!(strip(&st), 42.0 + margin * 2.0);
             assert!(popover(&st, ctx, v[2].1, (456.0, 700.0)).bottom() < v[2].1.y);
-        }
-    }
-    #[test]
-    fn the_settings_can_be_taken_back_from_everywhere() {
-        let ctx = screen(1366.0, 768.0).0;
-        assert_eq!(placed(ctx, (900.0, 600.0), None), middle(ctx, (900.0, 600.0)));
-        for at in [(-5000.0, -5000.0), (5000.0, 5000.0)] {
-            let r = placed(ctx, (900.0, 600.0), Some(at));
-            assert!(r.right() >= 120.0 && r.x <= ctx.w - 120.0 && r.y >= 0.0 && r.y <= ctx.h - 60.0, "{r:?}");
         }
     }
     #[test]

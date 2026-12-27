@@ -34,6 +34,9 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    /// The settings were moved by somebody else, or asked to close.
+    Placed(isize),
+    Close(isize),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -138,6 +141,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            // All of it is ours to paint, and ours to hear the mouse on.
+            WM_NCCALCSIZE if w.0 != 0 && framed(h) => return LRESULT(0),
+            WM_NCHITTEST if framed(h) => return LRESULT(HTCLIENT as isize),
+            WM_NCACTIVATE if framed(h) => return DefWindowProcW(h, m, w, LPARAM(-1)),
+            WM_MOUSEACTIVATE if framed(h) => return LRESULT(MA_ACTIVATE as isize),
+            WM_MOVE if framed(h) => push(Ev::Placed(me)),
+            WM_CLOSE if framed(h) => push(Ev::Close(me)),
+            WM_SYSKEYDOWN if framed(h) && w.0 as u16 == VK_F4.0 => push(Ev::Close(me)),
+            WM_SYSCOMMAND if framed(h) && !matches!(w.0 as u32 & 0xfff0, SC_KEYMENU | SC_MOUSEMENU) => return DefWindowProcW(h, m, w, l),
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -285,14 +297,25 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 /// allineo, which snaps windows to the islands, finds the input window by this name. It knows only `SmoothShell` and `LevigoShell`.
 pub const CLASS: PCWSTR = w!("SmoothShell");
+/// The settings, a window like any other.
+const WINDOW: PCWSTR = w!("LevigoSettings");
 const HOST: PCWSTR = w!("SmoothShellHost");
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        let icon = LoadIconW(Some(hi.into()), PCWSTR(1 as _)).unwrap_or_default();
+        for name in [CLASS, HOST, WINDOW] {
+            let wc = WNDCLASSW {
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(proc),
+                hInstance: hi.into(),
+                lpszClassName: name,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                hIcon: if name == WINDOW { icon } else { Default::default() },
+                ..Default::default()
+            };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -342,6 +365,40 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+/// A window of its own: on the taskbar, among the others and behind them, and it can be put away. It has a frame as far as Windows is
+/// concerned, for the shadow and the round corners, but nothing of it can be seen.
+pub fn window(title: &str, x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        let win = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, WINDOW, &HSTRING::from(title), style, x, y, w, h, None, None, Some(hi.into()), None)?;
+        // The frame was counted in before the window could say that it has none.
+        let _ = SetWindowPos(win, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        let on = BOOL(1);
+        let _ = DwmSetWindowAttribute(win, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(win, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4);
+        Ok(id(win))
+    }
+}
+fn framed(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0 }
+}
+pub fn put(h: isize, x: i32, y: i32) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), None, x, y, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOREDRAW);
+    }
+}
+/// Where it is on the desktop; `None` while it is put away.
+pub fn placed(h: isize) -> Option<(i32, i32)> {
+    let mut r = RECT::default();
+    unsafe { (!IsIconic(hwnd(h)).as_bool() && GetWindowRect(hwnd(h), &mut r).is_ok()).then_some((r.left, r.top)) }
+}
+pub fn minimize(h: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
     }
 }
 /// Move and resize a window without activating or redrawing it.

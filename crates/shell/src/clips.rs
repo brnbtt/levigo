@@ -464,7 +464,7 @@ impl App {
     }
     fn hang(&mut self) {
         let Some(t) = &self.taking else { return };
-        for s in &mut self.screens {
+        for s in self.screens.iter_mut().filter(|s| !s.window) {
             let _ = s.hold(self.motion, &t.look, t.size, t.at, t.lean);
         }
     }
