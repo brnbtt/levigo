@@ -44,7 +44,7 @@ The choices that change how things look or move come with a small moving picture
 - **Islands:** how round each one is, shadow, outline, tint, the space between them, inside them and to the edges of the screen, down to nothing.
 - **Bar:** bottom or top, islands together or at the sides, when it hides, what each screen shows. Maximised windows stop above the islands or fill the screen behind them.
   Between the islands there is nothing: clicks go to what is behind.
-- **Left island:** the widgets.
+- **Left island:** the widgets. Drag them into order, or describe what you want and paste the request levigo writes into your AI agent.
 
 | | |
 |---|---|

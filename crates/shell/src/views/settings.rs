@@ -583,7 +583,7 @@ pub fn widget_name(w: &Widget) -> &str {
     }
 }
 /// What has to be done elsewhere before it shows anything.
-fn missing(st: &State, k: W) -> Option<(&'static str, Page)> {
+pub fn missing(st: &State, k: W) -> Option<(&'static str, Page)> {
     match k {
         W::Weather if st.cfg.weather.town.is_none() => Some((tr("Choose a town"), Page::Feeds)),
         W::Github if st.cfg.feeds.github.is_empty() => Some((tr("Enter a user name"), Page::Feeds)),

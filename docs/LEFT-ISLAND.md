@@ -35,9 +35,9 @@ is too narrow for all of them and the apps, the last ones are left out.
 | `sensor` | a temperature, a clock, power, a fan, FPS | `icon` `label` `value` `chart` | `sensor`: which, see below |
 | `weather` | needs a town in the settings; `detail`: high and low | `icon` `label` `value` `detail` | |
 | `media` | the song, and timers, notifications, the volume | | |
-| `clock` | the time; `detail`: the day | `icon` `label` `value` `detail` | `zone`: hours from UTC, such as `5.5` |
+| `clock` | the time, with 12 or 24 hours as in the settings; `detail`: the day | `icon` `label` `value` `detail` | `zone`: hours from UTC, such as `5.5` |
 | `text` | words of yours | | `text` |
-| `file` | the first line of a text file, read every five seconds | `icon` `label` `value` | `path` |
+| `file` | the first line of a text file, read every five seconds; `–` while there is none | `icon` `label` `value` | `path` |
 | `launch` | a button | `icon` `label` | `open` |
 | `ai` `github` `screen-time` `wallpaper` | as set in the settings | | |
 | `divider` | a line | | |
@@ -67,7 +67,7 @@ not on the bar, and comes back by itself. Above 85 °C a temperature turns yello
 - `show`: which pieces, see above. Without it, what suits the widget.
 - `label`: a name of your own, up to 24 letters.
 - `color`: `#rrggbb` for rings, charts and texts. Without it the accent colour.
-- `open`: what a click opens instead of the usual: an address, a file, a program, or the id of an app.
+- `open`: what a click opens instead of the usual: an address, a file, a folder, a program, or the id of an app.
 
 ## Mistakes
 
@@ -76,3 +76,4 @@ not on the bar, and comes back by itself. Above 85 °C a temperature turns yello
   the settings then writes a new file and keeps yours as `left-island.broken.json`.
 - Names this version does not know are kept.
 - Without the file, the next start makes a new one from the old settings.
+- When another program changes the file, the settings can undo it, and what was there before is kept as `left-island.previous.json`.

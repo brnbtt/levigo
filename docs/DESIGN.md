@@ -88,6 +88,9 @@ cheapest that still looks like glass) and *solid* (also used when Windows is tol
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
+Windows made before the desktop is there never see through, whatever is done to their brushes. So the bar makes them anew once Explorer runs, looks at its own pixels
+(`signin::no_view`) after that, after sleep and after a change of screens, and tries again when they are flat (`look_through`).
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is
@@ -230,6 +233,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+A program that takes a picture of the screen lies over all of it without being a full-screen app: `wins::captures` leaves those out, for example SnippingTool, so the bar stays.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
@@ -313,6 +318,11 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
+
+`left-island.json` belongs to others as much as to the settings. Before a change from outside is taken over, what was there goes to `left-island.previous.json`; further changes within
+ten minutes do not replace it. `core/agent.rs` writes the request for an AI agent. levigo starts none and sends nothing: people paste the text where they like.
+
+`cleared.txt` has the numbers of the notifications that were cleared while Windows still lists them, so that a restart does not bring them back.
 
 ## Trying things
 

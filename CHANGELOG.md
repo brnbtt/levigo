@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.4
+
+### New
+
+- Widgets of the left island can be dragged to another place in the settings, or moved with Ctrl and the arrow keys. What was moved or removed can be undone.
+- Tell your AI agent what the left island should show: levigo writes the request for you, with everything the agent needs to know. Paste it into the app or terminal you use. What the agent changed can be undone with one click. Under Settings → Left island.
+- One button clears all notifications.
+- The calendar opens as you left it, with a week or the whole month.
+
+### Better
+
+- The settings say what they do: values beside every slider, plainer names, one slider for the corners of all islands, and a way back after a reset. What needs something else first says so and leads there.
+- The preview of the islands looks like the islands.
+
+### Fixed
+
+- After signing in, the islands could stay nearly black instead of showing what is behind them.
+- The bar no longer disappears while a screenshot is taken.
+- The load of the graphics card was missing after signing in.
+- The bar appears earlier when the computer starts.
+
 ## 2026.12.3
 
 ### New

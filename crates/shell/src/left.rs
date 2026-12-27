@@ -157,7 +157,9 @@ impl App {
         let show = |p: PathBuf| p.to_string_lossy().into_owned();
         // Without this there would be nothing to go back to before the first change.
         let _ = write_atomic(&before(), self.st.left.text().as_bytes());
-        let t = smooth_core::agent::request(&wish, &self.st.left, &show(path()), &show(before()), include_str!("../../../docs/LEFT-ISLAND.md"), &self.st.sensors);
+        let unset: Vec<&str> =
+            [(Kind::Weather, "weather"), (Kind::Ai, "ai"), (Kind::Github, "github")].into_iter().filter(|k| crate::views::settings::missing(&self.st, k.0).is_some()).map(|k| k.1).collect();
+        let t = smooth_core::agent::request(&wish, &self.st.left, &show(path()), &show(before()), include_str!("../../../docs/LEFT-ISLAND.md"), &self.st.sensors, &unset);
         if copy {
             if self.copy(&t) {
                 self.st.requested = Some(wish);
