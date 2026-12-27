@@ -30,7 +30,7 @@ This is smooth-v.orange, a personal version of [Smooth](https://github.com/furso
   screen; the switcher takes their place only while it is up.
 - **The pictures in the settings** (`shell/scenes.rs`) are functions of a phase, each on a small layer of its own (`surface::Stage`). They are painted again only while
   one is pointed at or the bar has just changed, never with calm or reduced motion, and not at all once the settings are closed.
-- **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place. `release::REPO` names this repository, so a release of the original would be refused too.
+- **It updates from its own releases** (`release::REPO`), never from those of the original, and counts them by date: `2026.12.1` is the first of December 2026. The original's 0.7 would be lower, and is refused for its address anyway.
 - **It has a name of its own** (`NAME`) wherever the name is shown and in its folder, shortcut, startup and uninstall entries. The settings folder
   keeps the name of the original (`APP`), so both use the same settings and only one of them runs at a time.
 
@@ -270,22 +270,23 @@ process means nothing. An app counts as gone when its entry is, and only then do
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
+SHA-256 sum. The sum is the one GitHub works out for every uploaded file. Nothing is run before size and sum match and `release::program` has read the file as a whole
+program for 64-bit Windows: Windows would say that a file is not one in a window that waits for a click, so that window is switched off around the start as well. The sum guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
-A running program cannot be overwritten, but it can be renamed. So:
+A running program cannot be overwritten, but another file can take its name if its own has a second one. So:
 
-1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.
+1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `smooth-v.orange x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
-2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
+2. The program gets the second name `smooth.old.exe`, and the new one takes the name `smooth.exe` in a single step. There is a whole program under that name at every
+   moment, also if the power goes. A drive without second names (FAT) needs two steps.
 3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
-   windows by then, the names are changed back, the old version starts, and says what happened.
+   windows by then, the old file takes the name back in the same way, the old version starts, and says what happened.
 4. The new copy deletes `smooth.old.exe` once that is over.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
+Settings and `left-island.json` are in another folder and are not touched.
 
 ## Files
 
@@ -309,8 +310,6 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
-- `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
-  Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.

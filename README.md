@@ -68,7 +68,8 @@ Each can be handed back to Windows under *Settings → Shortcuts*.
 
 ## Install
 
-There is no download. Get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then:
+Take `smooth.exe` from the [newest release](https://github.com/brnbtt/smooth-v.orange/releases/latest) and run it with `--install`. Or build it, with [Rust](https://rustup.rs) and the
+Visual Studio C++ build tools:
 
 ```
 cargo build --release
@@ -76,8 +77,11 @@ target\release\smooth.exe --try         beside the Windows taskbar, nothing hidd
 target\release\smooth.exe --install     copies it to your programs, with a shortcut
 ```
 
-*Settings → General → Start with Windows* starts it when you sign in. To update, build and run `--install` again: this version never looks for updates.
-To remove it, use *Installed apps* in Windows.
+*Settings → General → Start with Windows* starts it when you sign in. To remove it, use *Installed apps* in Windows.
+
+New versions come from the releases of this repository only, never from the original. The bar tells you once when there is one, and a click brings it; nothing is
+installed by itself. Your settings and your left island stay. The download is compared with the size and SHA-256 sum GitHub gives for it and tried before it takes the
+place of the old one, and if it does not start, the old one comes back. Switch the looking off, or look now, under *Settings → About*.
 
 Settings are in `%LOCALAPPDATA%\Smooth`, the same folder the original Smooth uses. The two can take turns, but only one runs at a time.
 
@@ -88,7 +92,7 @@ Nothing is injected into other programs and no system file is changed. If all el
 
 ## Privacy
 
-No telemetry, no account. Only what you switch on goes online: weather (your town's coordinates to [Open-Meteo](https://open-meteo.com)), calendars at the
+No telemetry, no account. GitHub is asked for new versions a few times a day, unless you switch that off. The rest goes online only if you switch it on: weather (your town's coordinates to [Open-Meteo](https://open-meteo.com)), calendars at the
 addresses you add, your public GitHub contributions, and AI limits from `https://` addresses you add. What you copied, notes and screen time stay in a
 folder on your computer. Choosing StartAllBack changes one of its settings, and choosing another Start menu puts it back.
 

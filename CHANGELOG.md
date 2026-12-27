@@ -3,7 +3,9 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## smooth-v.orange, from Smooth 0.6.0
+## 2026.12.1
+
+The first version of smooth-v.orange. What is different from Smooth 0.6.0:
 
 - App icons show what waits: badges, the number of notifications, progress, and an amber light when a window wants you.
 - One dot below an icon for each of its windows.
@@ -21,7 +23,8 @@ those who use Smooth: what they will notice, in plain words.
 - A right click on the volume icon opens the menu of Windows.
 - Tray icons are on the bar, with an arrow to the rest.
 - A performance panel that knows graphics cards too.
-- It has its own name, folder and entry in Installed apps, and does not update itself.
+- It has its own name, folder and entry in Installed apps.
+- Updates come from the releases of smooth-v.orange, and only when you click. If a new version does not start, the old one comes back.
 
 ## 0.6.0
 
