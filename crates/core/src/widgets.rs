@@ -170,7 +170,16 @@ impl Layout {
                     w.repair();
                     l.widgets.push(w);
                 }
-                Err(e) => l.odd.push((i, v, e.to_string())),
+                Err(e) => {
+                    let name = v.get("type").and_then(Value::as_str);
+                    let known = name.is_some_and(|n| serde_json::from_value::<Kind>(n.into()).is_ok());
+                    let why = match name {
+                        Some(n) if !known => format!("there is no widget called \"{n}\""),
+                        None => "it has no \"type\"".into(),
+                        _ => e.to_string(),
+                    };
+                    l.odd.push((i, v, why));
+                }
             }
         }
         Ok(l)
@@ -248,6 +257,7 @@ mod tests {
         .unwrap();
         assert_eq!(l.widgets.iter().map(|w| w.kind).collect::<Vec<_>>(), [Kind::Cpu, Kind::Disk, Kind::Media]);
         assert_eq!((l.odd.len(), l.odd[0].0, l.widgets[1].width), (3, 1, Some(200.0)));
+        assert_eq!((l.odd[0].2.as_str(), l.odd[1].2.as_str()), ("there is no widget called \"toaster\"", "it has no \"type\""));
         let t = l.text();
         assert!(["\"note\": \"mine\"", "\"mood\": \"good\"", "\"toaster\""].iter().all(|x| t.contains(x)), "{t}");
         assert_eq!(Layout::parse(&t).unwrap(), l);
