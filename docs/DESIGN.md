@@ -6,13 +6,16 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 This is a personal version. What differs from the original:
 
-- **One island in the corner.** `Island::Pill` is the shared island: what the pill has to say, then weather, tray icons, network, sound, battery and
-  the clock. It stands where the settings have `status`. Disk, processor and memory share `Island::Performance` in the same way. The settings file keeps
-  the names of the original (`Bar::islands` works out what is on the bar), so both versions can use the same one.
-- **Panels float** above what was pressed and the islands stay where they are. Home and Quick settings end where the corner island does.
-- **Start belongs to Windows**, or to a program that has taken its place, such as StartAllBack. The button sends Explorer's taskbar the command of its
-  own button (`taskbar::toggle_start`), and Win on its own is not touched. StartAllBack passes Start on to Windows 11 while `WinkeyFunction` in its
-  settings is 1, and shows its own menu at 0.
+- **Three islands.** On the left `Island::Pill`: the parts chosen in the settings (`Bar::left`), with what the pill has to say where the media are. In the
+  middle the apps. On the right `Island::Status`: tray icons, one button for microphone, network and sound, and the clock. `layout::three` places them,
+  together in the middle or with the outer ones at the sides. The settings keep the `order` of the original, so it can still read the file.
+- **Panels float** above what was pressed and the islands stay where they are. Home and Quick settings begin or end
+  where the island that was clicked does.
+- **Start is a choice** (`StartMenu`): that of Windows, of StartAllBack or ours. For the first two the button sends Explorer's taskbar the command of its own
+  button (`taskbar::toggle_start`), and Win on its own is not touched. StartAllBack passes Start on to Windows 11 while `WinkeyFunction` in its settings is 1,
+  and shows its own menu at 0. Choosing it writes 0 and remembers what was there; choosing another puts that back.
+- **Power modes bring their plan along.** Windows remembers a mode under every plan but only uses it under Balanced, or one made from it.
+- **A window preview has the shape of its window**, so nothing is left around the picture.
 - **The menu of the volume icon is that of Windows** (`tray::volume_menu`). Explorer's icon says nothing about its message, so its window is found by its
   class, which is named after an address in `SndVolSSO.dll`, and the message is a number read from that file. If it is not found, the sound settings open.
 - **The performance panel** (`platform/perf.rs`, `views/perf.rs`) reads the counters of Windows once a second while it is open and lets go of them when it

@@ -147,7 +147,7 @@ impl Sampler {
             reserved: None,
             gpus: adapters(),
             drives: drives(),
-            counters: Counters::open(),
+            counters: Counters::open(true),
             each: processor_times(),
             work: HashMap::new(),
             traffic: None,
@@ -165,7 +165,7 @@ impl Sampler {
 
     pub fn sample(&mut self) -> Detail {
         let counted = self.counters.as_ref().map(Counters::read).unwrap_or_default();
-        Detail { cpu: self.processor(&counted), memory: self.memory(), drives: self.disks(), net: self.net(), gpus: self.graphics(&counted) }
+        Detail { cpu: self.processor(&counted), memory: self.memory(), drives: self.disks(), net: self.net(), gpus: graphics(&self.gpus, &counted) }
     }
 
     fn processor(&mut self, counted: &Counted) -> Cpu {
@@ -233,20 +233,35 @@ impl Sampler {
             v6,
         })
     }
+}
 
-    fn graphics(&self, counted: &Counted) -> Vec<Gpu> {
-        let fill = |(luid, g): &(LUID, Gpu)| {
-            let mut g = g.clone();
-            let id = number(*luid);
-            if let Some(engines) = &counted.engines {
-                (g.load, g.engines) = work_of(engines, id);
-            }
-            g.dedicated_used = counted.dedicated.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
-            g.shared_used = counted.shared.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
-            g.temperature = temperature(*luid);
-            g
-        };
-        self.gpus.iter().map(fill).collect()
+fn graphics(all: &[(LUID, Gpu)], counted: &Counted) -> Vec<Gpu> {
+    let fill = |(luid, g): &(LUID, Gpu)| {
+        let mut g = g.clone();
+        let id = number(*luid);
+        if let Some(engines) = &counted.engines {
+            (g.load, g.engines) = work_of(engines, id);
+        }
+        g.dedicated_used = counted.dedicated.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
+        g.shared_used = counted.shared.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
+        g.temperature = temperature(*luid);
+        g
+    };
+    all.iter().map(fill).collect()
+}
+/// Only how busy the graphics cards are and how warm, for the bar.
+pub struct GpuMeter {
+    gpus: Vec<(LUID, Gpu)>,
+    counters: Option<Counters>,
+}
+impl Default for GpuMeter {
+    fn default() -> Self {
+        GpuMeter { gpus: adapters(), counters: Counters::open(false) }
+    }
+}
+impl GpuMeter {
+    pub fn sample(&self) -> Vec<Gpu> {
+        graphics(&self.gpus, &self.counters.as_ref().map(Counters::read).unwrap_or_default())
     }
 }
 
@@ -643,7 +658,7 @@ struct Counted {
     shared: Option<HashMap<u64, u64>>,
 }
 impl Counters {
-    fn open() -> Option<Counters> {
+    fn open(all: bool) -> Option<Counters> {
         unsafe {
             let mut query = PDH_HQUERY::default();
             if PdhOpenQueryW(None, 0, &mut query) != 0 {
@@ -655,10 +670,10 @@ impl Counters {
             };
             let c = Counters {
                 query,
-                speed: add(w!(r"\Processor Information(_Total)\% Processor Performance")),
+                speed: all.then_some(()).and_then(|_| add(w!(r"\Processor Information(_Total)\% Processor Performance"))),
                 engines: add(w!(r"\GPU Engine(*)\Utilization Percentage")),
-                dedicated: add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
-                shared: add(w!(r"\GPU Adapter Memory(*)\Shared Usage")),
+                dedicated: all.then_some(()).and_then(|_| add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage"))),
+                shared: all.then_some(()).and_then(|_| add(w!(r"\GPU Adapter Memory(*)\Shared Usage"))),
             };
             // Most of them need two looks.
             PdhCollectQueryData(query);

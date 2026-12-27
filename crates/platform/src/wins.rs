@@ -32,6 +32,8 @@ pub struct Win {
     pub pid: u32,
     pub minimized: bool,
     pub monitor: isize,
+    /// Its width for a height of 1, as it is seen.
+    pub shape: f32,
 }
 
 #[derive(Clone)]
@@ -127,6 +129,18 @@ fn owner_of(h: HWND) -> Owner {
     }
 }
 
+/// Without the invisible edges, which the pictures of the window manager do not have either.
+fn shape(h: HWND) -> f32 {
+    let mut r = RECT::default();
+    let ok = unsafe { DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32) }.is_ok();
+    let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+    if ok && w > 0.0 && h > 0.0 {
+        w / h
+    } else {
+        16.0 / 9.0
+    }
+}
+
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
@@ -149,7 +163,7 @@ impl Lister {
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor, shape: shape(h) })
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();

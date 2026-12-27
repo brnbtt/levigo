@@ -22,6 +22,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
@@ -159,6 +160,25 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    fn slide(&mut self, title: &str, v: f32, slide: Slide) {
+        if let Some(q) = self.row(title, "", 230.0) {
+            self.ui.slider(rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), v, None, title, slide);
+        }
+    }
+    /// Something on the left island: on or off, and its place there. `at`: which one it is, of how many.
+    fn part(&mut self, p: Part, at: Option<(usize, usize)>) {
+        let name = part_name(p);
+        let Some(r) = self.card(name, "", 130.0) else { return };
+        self.ui.toggle(r, ROW_PAD, ROW_RADIUS, at.is_some(), name, Act::Set(Rc::new(move |c| c.bar.toggle_part(p))));
+        let Some((n, all)) = at else { return };
+        let mut x = r.right() - ROW_PAD - 42.0 - 12.0;
+        for (glyph, label, by, on) in [(g::DOWN, tr("Later"), 1, n + 1 < all), (g::UP, tr("Earlier"), -1, n > 0)] {
+            x -= 30.0;
+            if on {
+                self.ui.icon_button(rect(x, r.cy() - 14.0, 28.0, 28.0), glyph, label, Act::Set(Rc::new(move |c| c.bar.move_part(p, by)))).detail = name.into();
+            }
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -191,6 +211,28 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
         Island::Performance => tr("Performance"),
+    }
+}
+pub fn part_name(p: Part) -> &'static str {
+    match p {
+        Part::Cpu => tr("Processor"),
+        Part::Gpu => tr("Graphics card"),
+        Part::Memory => tr("Memory"),
+        Part::Disk => tr("Disks"),
+        Part::Network => tr("Network"),
+        Part::Weather => tr("Weather"),
+        Part::Media => tr("Music"),
+        Part::Ai => tr("AI limits"),
+        Part::Github => "GitHub",
+        Part::ScreenTime => tr("Screen time"),
+        Part::Wallpaper => tr("Wallpaper"),
+    }
+}
+fn start_name(m: StartMenu) -> &'static str {
+    match m {
+        StartMenu::Windows => "Windows 11",
+        StartMenu::StartAllBack => "StartAllBack",
+        StartMenu::Smooth => smooth_core::APP,
     }
 }
 
@@ -257,15 +299,40 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
+            l.toggle(tr("Islands at the sides"), tr("The left and the right one stand at the edges of the screen"), cfg.bar.stick, |c| c.bar.stick ^= true);
+            l.section(tr("Left island"));
+            l.note(tr("What it shows, from left to right. Notifications, timers and the volume appear there too, for as long as they last."));
+            let left = cfg.bar.left();
+            for (n, p) in left.iter().enumerate() {
+                l.part(*p, Some((n, left.len())));
             }
-            if cfg.bar.order.contains(&Island::Disk) {
+            for p in Part::ALL.iter().filter(|p| !left.contains(p)) {
+                l.part(*p, None);
+            }
+            if left.contains(&Part::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            if left.contains(&Part::Gpu) && st.gpus.len() > 1 {
+                let now = st.bar_gpu();
+                let items: Vec<_> = st
+                    .gpus
+                    .iter()
+                    .enumerate()
+                    .map(|(i, g)| {
+                        let name = g.name.clone();
+                        (format!("GPU {i}"), now.is_some_and(|n| n.0 == i), Act::Set(Rc::new(move |c| c.bar.gpu = name.clone())))
+                    })
+                    .collect();
+                l.choose(tr("Which graphics card"), now.map_or("", |g| &g.1.name), &items);
+            }
+            l.section(tr("Right island"));
+            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            let on = cfg.bar.order.contains(&Island::ShowDesktop);
+            let flip = move |c: &mut Config| if on { c.bar.order.retain(|x| *x != Island::ShowDesktop) } else { c.bar.order.push(Island::ShowDesktop) };
+            l.switch(island_name(Island::ShowDesktop), "", on, Act::Set(Rc::new(flip)));
+            l.section(tr("Roundness"));
+            for (name, i, v) in [(tr("Left island"), Island::Pill, cfg.bar.round.left), (tr("Apps"), Island::Apps, cfg.bar.round.middle), (tr("Right island"), Island::Status, cfg.bar.round.right)] {
+                l.slide(name, v, Slide::Round(i));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -295,6 +362,28 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
+        Page::Search => {
+            let now = st.start_menu();
+            l.section(tr("Start"));
+            let mut all = vec![StartMenu::Windows, StartMenu::StartAllBack, StartMenu::Smooth];
+            all.retain(|m| *m != StartMenu::StartAllBack || st.startallback.is_some());
+            l.choose(tr("Start menu"), tr("For the button and the Windows key"), &all.into_iter().map(|m| (start_name(m).to_string(), m == now, Act::StartMenu(m))).collect::<Vec<_>>());
+            if now != StartMenu::Smooth {
+                l.note(tr("The rest of this page is about the Start menu of Smooth."));
+                return;
+            }
+            l.section(tr("Search"));
+            l.pick(
+                tr("Search the web with"),
+                "",
+                picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
+            );
+            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(tr("Good to know"));
+            l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+        }
         Page::Alerts => {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
@@ -320,7 +409,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
-            l.toggle(tr("Windows key"), tr("Win+1–9, Win+A, Win+N, Win+B. The key on its own and the rest stay with Windows"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Windows key"), tr("Win+1–9, Win+A, Win+N, Win+B, and Start if it is the one of Smooth"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
@@ -331,7 +420,7 @@ fn rows(l: &mut List, p: Page) {
             );
             l.section(tr("All shortcuts"));
             for (k, t) in [
-                ("Win", tr("The Start menu of Windows")),
+                ("Win", tr("Start menu")),
                 ("Win + 1…9", tr("Open or switch to an app on the bar")),
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
@@ -407,8 +496,7 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            l.switch(tr("Show this island"), "", cfg.bar.left().contains(&Part::Ai), Act::Set(Rc::new(|c| c.bar.toggle_part(Part::Ai))));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }

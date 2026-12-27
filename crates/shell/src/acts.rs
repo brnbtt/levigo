@@ -5,13 +5,14 @@ use crate::overlay::{in_the_corner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::{Island, Start, StartMenu};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, startmenu, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -53,21 +54,41 @@ impl App {
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
-                if self.is_open(&w, at.monitor) && !self.soft {
+                // Those in the corner go with the island that was clicked: the clock opens Home on the right, a song on the left.
+                let island = |s: Slot| if let Slot::Bar(i) = s { self.screen(at.monitor)?.island(i) } else { None };
+                let from = if in_the_corner(&w) { island(at.slot) } else { Some(at.from) };
+                let there = w != What::Home || from.is_none_or(|f| self.shown.panel.as_ref().is_some_and(|p| (p.from.cx() - f.cx()).abs() < 80.0));
+                if self.is_open(&w, at.monitor) && !self.soft && there {
                     self.close(true)
                 } else {
-                    let from = (!in_the_corner(&w)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.close(true),
+            Act::Start if self.st.start_menu() == StartMenu::Smooth => self.act(Act::Toggle(What::Start), at),
             Act::Start => {
                 self.close(false);
                 if !taskbar::toggle_start() {
                     self.say(tr("Start"), tr("That did not work"));
                 }
             }
-            Act::VolumeMenu => self.volume_menu(at),
+            Act::StartMenu(m) => self.choose_start(m),
+            Act::VolumeMenu(from, to) => {
+                if (from..to).contains(&(at.x - at.from.x)) {
+                    self.volume_menu(at)
+                } else {
+                    self.act(Act::Open(What::Menu(Menu::Bar)), at)
+                }
+            }
+            Act::Monitor(p) => {
+                let w = What::Widget(Island::Performance);
+                if !self.is_open(&w, at.monitor) || self.st.chosen == p {
+                    self.st.chosen = p;
+                    self.act(Act::Toggle(w), at)
+                } else {
+                    self.act(Act::Perf(p), at)
+                }
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
@@ -341,6 +362,10 @@ impl App {
             }
             Act::Mode(m) => {
                 self.st.mode = Some(m);
+                // Only one plan has modes. If it is not the one in use it comes along.
+                if self.st.plans.iter().any(|p| p.active && p.id != power::BALANCED) {
+                    self.st.plans.iter_mut().for_each(|p| p.active = p.id == power::BALANCED);
+                }
                 let _ = self.to.power.send(power::Pick::Mode(m));
                 self.dirty |= topic::POWER;
             }
@@ -510,6 +535,20 @@ impl App {
             self.st.toast = None;
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Change whose Start opens. What StartAllBack was set to is put back when it is no longer the one.
+    fn choose_start(&mut self, m: StartMenu) {
+        let now = startmenu::installed().then(startmenu::choice);
+        let (write, before) = m.choose(now, self.st.cfg.general.start_before);
+        if write.is_some_and(|v| !startmenu::choose(v)) {
+            return self.say(tr("Start menu"), tr("That did not work"));
+        }
+        self.st.startallback = write.or(now);
+        self.set(|c| {
+            c.general.start = if m == StartMenu::Smooth { Start::Smooth } else { Start::Windows };
+            c.general.start_before = before;
+        });
+        self.dirty |= topic::VIEW;
     }
     /// Explorer opens it, at the point that was clicked. The bar stays below it, as with the menus of tray icons.
     fn volume_menu(&mut self, at: At) {

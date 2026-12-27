@@ -228,6 +228,19 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     /// What this build adds to the original. It is only there in English.
     const OWN: &[&str] = &[
+        "Start menu",
+        "Changes the plan to Balanced",
+        "Graphics card",
+        "Islands at the sides",
+        "The left and the right one stand at the edges of the screen",
+        "Left island",
+        "What it shows, from left to right. Notifications, timers and the volume appear there too, for as long as they last.",
+        "Which graphics card",
+        "Right island",
+        "Roundness",
+        "For the button and the Windows key",
+        "The rest of this page is about the Start menu of Smooth.",
+        "Win+1–9, Win+A, Win+N, Win+B, and Start if it is the one of Smooth",
         "Show hidden icons",
         "{} is watching",
         "Battery",
@@ -288,8 +301,6 @@ mod tests {
         "Next page",
         "Sound output and volume mixer",
         "What the clock opens",
-        "Win+1–9, Win+A, Win+N, Win+B. The key on its own and the rest stay with Windows",
-        "The Start menu of Windows",
         "Your own build. It does not look for updates: they would put the original in its place",
     ];
     #[test]

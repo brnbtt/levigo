@@ -143,6 +143,8 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// The arrow to the tray icons, which turns over while they are open.
+    Arrow(char, Color),
     /// The logo of Windows on the button for Start.
     Mark,
 }
@@ -153,6 +155,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Arrow(a, x), Drawn::Arrow(b, y)) => a == b && x == y,
             _ => false,
         }
     }
@@ -187,8 +190,9 @@ pub struct Ui<'a, 'p> {
 /// What depends on the screen the view is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ctx {
-    /// How many app buttons fit in the bar.
+    /// How many app buttons fit in the bar, and how many parts of the island on the left.
     pub apps: usize,
+    pub parts: usize,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
@@ -409,6 +413,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Arrow(glyph, col) => p.icon(*glyph, r, 11.0, *col),
         // Four panes, lit from the upper left, as on the taskbar of Windows 11.
         Drawn::Mark => {
             let (gap, size) = (r.h * 0.05, r.h * 0.88);

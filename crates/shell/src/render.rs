@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Part, Round};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -152,12 +152,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
-            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
+            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1, shape: 1.7 });
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray" | "tray-pins" | "tray-bar" => {
+        "tray" | "tray-pins" | "tray-bar" | "tray-square" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -179,8 +179,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" => {
-                    st.cfg.bar.order = vec![Island::Pill, Island::Apps, Island::Disk, Island::Cpu, Island::Memory, Island::Tray, Island::Status];
+                "tray-bar" | "tray-square" => {
+                    if name == "tray-square" {
+                        st.cfg.bar.stick = true;
+                        st.cfg.bar.round = Round { left: 0.35, middle: 0.0, right: 0.7 };
+                    }
+                    st.cfg.bar.left = Some(vec![Part::Gpu, Part::Cpu, Part::Memory, Part::Weather, Part::Media]);
+                    measure(st);
+                    st.gpus = st.perf.take().map(|p| p.gpus).unwrap_or_default();
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
@@ -212,6 +218,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "power-other" => {
+            (st.mode, st.battery) = (None, None);
+            st.plans = vec![os::power::Plan { id: os::power::BALANCED, name: "Balanced".into(), active: false }, os::power::Plan { id: 2, name: "High performance".into(), active: true }];
+            What::Quick(Quick::Power)
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -402,10 +413,10 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, parts: 99, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
-            layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
+            layout::islands(&st, sh, &mut ctx).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
         } else {
             let s = views::size(&st, sh, ctx, &list[0]);
             vec![(list[0].clone(), rect(0.0, 0.0, s.0, s.1))]
@@ -447,7 +458,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -540,7 +551,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, parts: 99, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(x) => {
@@ -556,17 +567,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
         match list.first() {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
+                let all = layout::islands(st, sh, &mut ctx);
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(st, &what, r.h));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -578,7 +589,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.left = Some(vec![Part::Wallpaper, Part::Github, Part::Cpu, Part::Memory, Part::Media, Part::Ai, Part::Disk]);
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -592,13 +603,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     if let (None, Some(a)) = (&picture, accent) {
         st.accent = a;
-        st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+        st.cfg.bar.left = st.cfg.bar.left.take().map(|v| v.into_iter().filter(|p| *p != Part::Wallpaper).collect());
     }
     if let Some(mut p) = picture {
         match accent {
             Some(a) => {
                 st.accent = a;
-                st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
+                st.cfg.bar.left = st.cfg.bar.left.take().map(|v| v.into_iter().filter(|p| *p != Part::Wallpaper).collect());
             }
             None => {
                 st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
@@ -640,7 +651,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 62 => "Recipes",
                 _ => "Ideas for the garden",
             };
-            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1 });
+            st.wins.push(os::wins::Win {
+                hwnd: *w,
+                title: title.into(),
+                aumid: t.id.clone(),
+                exe: String::new(),
+                pid: 1,
+                minimized: w % 4 == 3,
+                monitor: 1,
+                shape: [1.78, 1.2, 0.75, 1.6][*w as usize % 4],
+            });
         }
     }
     st.active = 21;

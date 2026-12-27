@@ -75,20 +75,20 @@ pub fn title(st: &State, w: &What) -> String {
 pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | NET | POWER | WEATHER | PRIVACY | TRAY,
+        // Whatever can be on the left: what the pill says, the weather, and readings of all kinds.
+        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | WEATHER | STATS | LIMITS | GITHUB | SCREEN | WALL,
+        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | PRIVACY | TRAY | ICONS,
         What::Overflow => TRAY | ICONS | VIEW,
         What::Widget(I::Performance) => STATS | VIEW,
-        // Parts of another one.
-        What::Island(I::Status | I::Tray) => 0,
-        What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Performance | I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
-        What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
-        What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Widget(I::Github) => GITHUB,
+        What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
+        What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
+        // Parts of another one.
+        What::Island(_) => 0,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -190,9 +190,12 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(st: &State, w: &What, h: f32) -> f32 {
+    let round = &st.cfg.bar.round;
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(I::Pill) => (h / 2.0).min(24.0) * round.left,
+        What::Island(I::Status) => (h / 2.0).min(24.0) * round.right,
+        What::Island(_) => (h / 2.0).min(24.0) * round.middle,
         What::Menu(_) | What::Overflow => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,

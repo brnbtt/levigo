@@ -36,6 +36,7 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats),
     Perf(Box<os::perf::Detail>),
+    Gpus(Vec<os::perf::Gpu>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -201,6 +202,8 @@ pub struct StatsAsk {
     pub disk_activity: bool,
     /// Everything about the performance of the computer.
     pub perf: bool,
+    /// How busy the graphics cards are.
+    pub gpu: bool,
 }
 
 /// Measures the computer when asked.
@@ -210,12 +213,18 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
         let mut perf = None;
+        let mut gpu = None;
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
             let now = s.sample(ask.disks, ask.disk_activity);
             link.send(Msg::Stats(now));
+            if ask.gpu {
+                link.send(Msg::Gpus(gpu.get_or_insert_with(os::perf::GpuMeter::default).sample()));
+            } else {
+                gpu = None;
+            }
             if ask.perf {
                 let p = perf.get_or_insert_with(|| {
                     let p = os::perf::Sampler::new();

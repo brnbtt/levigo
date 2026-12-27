@@ -152,6 +152,9 @@ fn caption(ui: &Ui, a: &mut Rect, left: &str, right: &str) {
 
 /// The one that is chosen, unless it has been taken out.
 fn chosen(st: &State, d: &Detail) -> Perf {
+    if let Perf::Volume(l) = st.chosen {
+        return d.drives.iter().find(|x| x.letters.contains(l)).map_or(Perf::Cpu, |x| Perf::Disk(x.number));
+    }
     items(d).iter().map(|i| i.what).find(|w| *w == st.chosen).unwrap_or_default()
 }
 
@@ -175,6 +178,8 @@ pub fn draw(ui: &mut Ui) {
     match chosen(st, d) {
         Perf::Cpu => cpu(ui, a, d),
         Perf::Memory => memory(ui, a, d),
+        // `chosen` has turned it into its drive.
+        Perf::Volume(_) => {}
         Perf::Disk(n) => {
             if let Some(x) = d.drives.iter().find(|x| x.number == n) {
                 disk(ui, a, x);
@@ -421,6 +426,17 @@ mod tests {
         let v = items(&detail());
         assert_eq!(v.iter().map(|i| i.what).collect::<Vec<_>>(), [Perf::Cpu, Perf::Memory, Perf::Gpu(0), Perf::Gpu(1)]);
         assert_eq!((v[2].now.as_str(), v[3].now.as_str()), ("20%", "50% (41 °C)"));
+    }
+    #[test]
+    fn a_letter_leads_to_its_drive() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let mut d = detail();
+        d.drives = vec![Drive { number: 0, letters: "D:".into(), ..Default::default() }, Drive { number: 1, letters: "C: E:".into(), ..Default::default() }];
+        st.chosen = Perf::Volume('C');
+        assert_eq!(chosen(&st, &d), Perf::Disk(1));
+        st.chosen = Perf::Volume('X');
+        assert_eq!(chosen(&st, &d), Perf::Cpu);
     }
     #[test]
     fn amounts_in_words() {

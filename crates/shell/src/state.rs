@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Part, StartMenu};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -67,6 +67,8 @@ pub enum Perf {
     Memory,
     /// By its number.
     Disk(u32),
+    /// The one with this letter.
+    Volume(char),
     Network,
     Gpu(usize),
 }
@@ -93,6 +95,7 @@ pub enum Page {
     Look,
     Bar,
     Home,
+    Search,
     Alerts,
     Keys,
     Ai,
@@ -101,7 +104,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +142,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// How round an island is.
+    Round(Island),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,8 +174,9 @@ pub enum Act {
     Toggle(What),
     /// The Start menu of Windows, or of whoever has taken its place.
     Start,
-    /// The menu Windows has for its volume icon.
-    VolumeMenu,
+    StartMenu(StartMenu),
+    /// The menu Windows has for its volume icon, if it was clicked between these two places, or else the menu of the bar.
+    VolumeMenu(f32, f32),
     Close,
     App(String),
     Windows(String),
@@ -228,6 +234,8 @@ pub enum Act {
     Captions,
     QuickPage(u8),
     Perf(Perf),
+    /// The performance panel with this in it.
+    Monitor(Perf),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -407,6 +415,10 @@ pub struct State {
     pub perf: Option<Box<os::perf::Detail>>,
     pub traces: HashMap<String, VecDeque<f32>>,
     pub chosen: Perf,
+    /// The graphics cards, while one is on the bar.
+    pub gpus: Vec<os::perf::Gpu>,
+    /// What StartAllBack is set to, if it is here.
+    pub startallback: Option<u32>,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -501,6 +513,8 @@ impl State {
             perf: None,
             traces: Default::default(),
             chosen: Perf::Cpu,
+            gpus: vec![],
+            startallback: None,
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -620,6 +634,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
+        let media = self.cfg.bar.left().contains(&Part::Media);
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
@@ -633,13 +648,13 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if media && self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if media && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -683,6 +698,14 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// The graphics card on the bar and its number: the chosen one, or the one with the most memory of its own.
+    pub fn bar_gpu(&self) -> Option<(usize, &os::perf::Gpu)> {
+        let all = || self.gpus.iter().enumerate();
+        all().find(|g| g.1.name == self.cfg.bar.gpu).or_else(|| all().max_by_key(|g| g.1.dedicated))
+    }
+    pub fn start_menu(&self) -> StartMenu {
+        StartMenu::now(self.cfg.general.start, self.startallback)
+    }
     /// The tray icons on the bar, in the order they were pinned.
     pub fn tray_pinned(&self) -> impl Iterator<Item = usize> + '_ {
         self.cfg.bar.tray_pins.iter().filter_map(|key| self.tray.iter().position(|t| t.available() && t.pin_key == *key))
@@ -704,7 +727,7 @@ mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
-            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor, shape: 1.6 });
             st.owner.insert(hwnd, id.into());
         }
         let task = |id: &str, windows: &[isize], pinned| Task { id: id.into(), windows: windows.to_vec(), pinned };

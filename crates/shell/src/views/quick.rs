@@ -52,7 +52,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
-    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let ctx = Ctx { apps: 10, parts: 99, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
@@ -69,7 +69,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if modes(st) { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -236,6 +236,10 @@ pub fn overflow(ui: &mut Ui) {
     s.tip = Some(tr("Show on the bar").into());
 }
 
+/// Whether Windows has power modes here. Under a plan that does not use them none is chosen, and choosing one brings the plan along.
+fn modes(st: &State) -> bool {
+    st.mode.is_some() || st.plans.iter().any(|p| p.id == smooth_platform::power::BALANCED)
+}
 pub fn mode_name(m: Mode) -> &'static str {
     match m {
         Mode::Efficiency => tr("Efficiency"),
@@ -281,7 +285,7 @@ fn main(ui: &mut Ui) {
     ui.p.icon(volume_glyph(st), mute, 17.0, c.text);
     let s = ui.spot(mute.center(32.0, 32.0), if st.sound.muted { tr("Unmute") } else { tr("Mute") }, 10.0, Act::Mute);
     s.role = Role::Toggle(st.sound.muted);
-    s.alt = Act::VolumeMenu;
+    s.alt = Act::VolumeMenu(f32::MIN, f32::MAX);
     row.cut_left(10.0);
     let out = row.cut_right(34.0);
     row.cut_right(10.0);
@@ -371,9 +375,13 @@ fn power(ui: &mut Ui, mut a: Rect) {
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
-    if let Some(m) = st.mode {
-        ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        let items: Vec<_> = [Mode::Efficiency, Mode::Balanced, Mode::Performance].into_iter().map(|x| (mode_name(x).to_string(), x == m, Act::Mode(x))).collect();
+    if modes(st) {
+        let line = a.cut_top(28.0).inset(4.0, 0.0);
+        ui.text(tr("Mode"), line, 12.5, 600, c.dim);
+        if st.mode.is_none() {
+            ui.right(tr("Changes the plan to Balanced"), line, 11.5, 400, c.faint);
+        }
+        let items: Vec<_> = [Mode::Efficiency, Mode::Balanced, Mode::Performance].into_iter().map(|x| (mode_name(x).to_string(), Some(x) == st.mode, Act::Mode(x))).collect();
         ui.segments(a.cut_top(40.0), &items);
         a.cut_top(12.0);
     }

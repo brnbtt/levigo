@@ -48,10 +48,38 @@ fn powrprof(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
     let h = (*DLL.get_or_init(|| unsafe { LoadLibraryExW(w!("powrprof.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().map(|h| h.0 as isize) }))?;
     unsafe { GetProcAddress(HMODULE(h as _), name) }
 }
-/// The slider in Windows' power settings. `None` when the current plan has no modes.
-pub fn mode() -> Option<Mode> {
+/// The plan the modes belong to. Under the others Windows remembers a mode, but does not use it.
+pub const BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
+/// Whether a plan is that one, or made from it.
+fn has_modes(plan: &GUID) -> bool {
+    const NONE: GUID = GUID::from_u128(0xfea3413e_7e05_4911_9a71_700331f1c294);
+    const PERSONALITY: GUID = GUID::from_u128(0x245d8541_3943_4422_b025_13a784f679b7);
+    let (mut v, mut n) = (0u32, 4u32);
+    let r = unsafe { PowerReadACValue(None, Some(plan), Some(&NONE), Some(&PERSONALITY), None, Some(&mut v as *mut _ as _), Some(&mut n)) };
+    // 0 and 1 are those that save power and those that never do.
+    if r.is_ok() {
+        v == 2
+    } else {
+        plan.to_u128() == BALANCED
+    }
+}
+fn active_plan() -> Option<GUID> {
     unsafe {
-        let f: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(powrprof(s!("PowerGetEffectiveOverlayScheme"))?);
+        let mut p = std::ptr::null_mut();
+        (PowerGetActiveScheme(None, &mut p).is_ok() && !p.is_null()).then(|| {
+            let g = *p;
+            let _ = LocalFree(Some(HLOCAL(p as _)));
+            g
+        })
+    }
+}
+/// The slider in Windows' power settings, as it was set. `None` when the current plan has no modes.
+pub fn mode() -> Option<Mode> {
+    if !active_plan().is_some_and(|p| has_modes(&p)) {
+        return None;
+    }
+    unsafe {
+        let f: unsafe extern "system" fn(*mut GUID) -> u32 = std::mem::transmute(powrprof(s!("PowerGetActualOverlayScheme"))?);
         let mut g = GUID::zeroed();
         (f(&mut g) == 0).then_some(match g {
             EFFICIENCY => Mode::Efficiency,
@@ -61,6 +89,9 @@ pub fn mode() -> Option<Mode> {
     }
 }
 fn set_mode(m: Mode) {
+    if !active_plan().is_some_and(|p| has_modes(&p)) {
+        set_plan(BALANCED);
+    }
     unsafe {
         let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
         let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
@@ -80,14 +111,7 @@ pub struct Plan {
 }
 pub fn plans() -> Vec<Plan> {
     unsafe {
-        let mut p = std::ptr::null_mut();
-        let active = if PowerGetActiveScheme(None, &mut p).is_ok() && !p.is_null() {
-            let g = *p;
-            let _ = LocalFree(Some(HLOCAL(p as _)));
-            g
-        } else {
-            GUID::zeroed()
-        };
+        let active = active_plan().unwrap_or_default();
         let mut out = vec![];
         for i in 0.. {
             let (mut g, mut n) = (GUID::zeroed(), 16u32);

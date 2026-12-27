@@ -385,6 +385,24 @@ impl Glass {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Open out of a point, or shrink back into it.
+    pub fn unfold(&self, from: (f32, f32), time: Duration) -> Result<()> {
+        self.show()?;
+        if time.is_zero() {
+            return Ok(());
+        }
+        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        fade(&self.root, Some(0.0), 1.0, time.mul_f32(0.6), Duration::ZERO)?;
+        zoom(&self.root, Some(0.3), 1.0, time)
+    }
+    pub fn fold(&self, to: (f32, f32), time: Duration) -> Result<()> {
+        self.pop_out(time)?;
+        if time.is_zero() {
+            return Ok(());
+        }
+        self.root.SetCenterPoint(Vector3 { X: to.0, Y: to.1, Z: 0.0 })?;
+        zoom(&self.root, None, 0.3, time)
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()

@@ -5,12 +5,15 @@ those who use Smooth: what they will notice, in plain words.
 
 ## Personal build, from 0.6.0
 
-- The home panel, the pill, the tray icons and the clock share the island on the right, and panels open above it.
+- Three islands: what you choose on the left, apps in the middle, tray icons, sound, network and the clock on the right. Panels open above them.
+- How round each island is, and whether the outer ones stand at the sides of the screen, is up to you.
+- A graphics card can be on the bar too.
 - Quick settings are laid out like those of Windows 11.
-- The start button has the Windows logo and opens the Start menu of Windows or StartAllBack; so does the Windows key.
+- The start button has the Windows logo. It and the Windows key open the Start menu of Windows, StartAllBack or Smooth, whichever you choose.
+- Power modes stay as they were chosen.
 - A right click on the volume icon opens the menu of Windows.
 - Tray icons are on the bar, with an arrow to the rest.
-- Disk, processor and memory are one island, with a performance panel that knows graphics cards too.
+- A performance panel that knows graphics cards too.
 - No updates from the original.
 
 ## 0.6.0

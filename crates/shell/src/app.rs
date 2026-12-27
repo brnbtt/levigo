@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Part, Seat, StartMenu, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -262,6 +262,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.startallback = os::startmenu::installed().then(os::startmenu::choice);
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -492,8 +493,9 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Performance | Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let measured = |i: &Island| matches!(i, Island::Performance | Island::Network);
+        let on_bar = |p: &Part| matches!(p, Part::Memory | Part::Cpu | Part::Disk | Part::Network | Part::Gpu);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.left().iter().any(on_bar);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -564,11 +566,13 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let left = self.st.cfg.bar.left();
+                let disk_bar = bar && left.contains(&Part::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Performance) || disk_bar,
                     disk_activity: disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     perf: widget == Some(Island::Performance),
+                    gpu: bar && left.contains(&Part::Gpu),
                 };
                 let _ = self.to.stats.send(ask);
             }
@@ -670,7 +674,7 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.left().contains(&Part::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1009,6 +1013,12 @@ impl App {
                 st.stats = s;
                 self.dirty |= topic::STATS;
             }
+            Msg::Gpus(v) => {
+                if st.gpus != v {
+                    st.gpus = v;
+                    self.dirty |= topic::STATS;
+                }
+            }
             Msg::Perf(d) => {
                 // The last one may arrive after the panel is gone.
                 if self.panel() == Some(&What::Widget(Island::Performance)) {
@@ -1310,6 +1320,11 @@ impl App {
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
+        // In a game only a Start of ours needs the key: the other one opens by itself.
+        let ours = self.st.start_menu() == StartMenu::Smooth;
+        let win_only = !self.run.trial && self.game && g.win_key && ours;
+        keys::START.store(ours, Relaxed);
+        keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
@@ -1318,7 +1333,7 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1628,13 +1643,14 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Windows(_) => Island::Apps,
-            _ => Island::Pill,
+            w => crate::overlay::panel_owner(w).unwrap_or(Island::Pill),
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill)))?;
+            let bar = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Apps)))?;
             // Keyboard shortcuts use the same place as a click.
-            let button = bar.page.out.spots.iter().find(|b| !crate::overlay::in_the_corner(&what) && matches!(&b.act, Act::Toggle(w) if *w == what));
+            let button =
+                bar.page.out.spots.iter().find(|b| !crate::overlay::in_the_corner(&what) && (matches!(&b.act, Act::Toggle(w) if *w == what) || what == What::Start && matches!(b.act, Act::Start)));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
@@ -1735,6 +1751,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.st.startallback = os::startmenu::installed().then(os::startmenu::choice);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -2135,7 +2152,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.replace_taskbar, g.start), g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2177,7 +2194,7 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+        if was.bar.left != now.bar.left || was.bar.disk != now.bar.disk {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

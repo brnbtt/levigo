@@ -12,18 +12,64 @@ use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TRANSPORT: f32 = 44.0;
-/// One window among those of an app.
+/// A window on the pointer.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+/// The windows of an app: the picture is as high as this and as wide as the window makes it, so that nothing is left around it.
+const PICTURE: f32 = 122.0;
+const WIDEST: f32 = 217.0;
+const NARROWEST: f32 = 128.0;
+/// Around the picture, and the title above it.
+const FRAME: f32 = 8.0;
+const TITLE: f32 = 34.0;
+/// Between the cards and around them.
+const BETWEEN: f32 = 6.0;
+const AROUND: f32 = 10.0;
+
+/// Where the windows of an app go, each with its name, and how much all of them take.
+fn cards(shapes: &[f32], picture: f32, room: f32) -> (Vec<Rect>, (f32, f32)) {
+    let h = TITLE + picture + FRAME;
+    let mut rows: Vec<Vec<f32>> = vec![];
+    for s in shapes {
+        let w = (picture * s).clamp(NARROWEST, WIDEST).round() + 2.0 * FRAME;
+        match rows.last_mut() {
+            Some(r) if r.len() < 4 && r.iter().map(|w| w + BETWEEN).sum::<f32>() + w <= room - 2.0 * AROUND => r.push(w),
+            _ => rows.push(vec![w]),
+        }
+    }
+    let long = |r: &Vec<f32>| r.iter().sum::<f32>() + (r.len() - 1) as f32 * BETWEEN;
+    let all = rows.iter().map(long).fold(NARROWEST, f32::max);
+    let mut out = vec![];
+    for (n, r) in rows.iter().enumerate() {
+        // Every row in the middle.
+        let mut x = AROUND + ((all - long(r)) / 2.0).round();
+        for w in r {
+            out.push(rect(x, AROUND + n as f32 * (h + BETWEEN), *w, h));
+            x += w + BETWEEN;
+        }
+    }
+    (out, (all + 2.0 * AROUND, rows.len().max(1) as f32 * (h + BETWEEN) - BETWEEN + 2.0 * AROUND))
+}
+/// The same, with pictures small enough for the screen.
+fn fitted(st: &State, ctx: Ctx, id: &str, max: f32) -> (Vec<Rect>, (f32, f32)) {
+    let shapes: Vec<f32> = st.windows_on(id, ctx.monitor).iter().map(|w| w.shape).collect();
+    let mut picture = PICTURE;
+    loop {
+        let c = cards(&shapes, picture, ctx.w - 24.0);
+        if c.1 .1 <= max || picture <= 24.0 {
+            return c;
+        }
+        picture -= 7.0;
+    }
+}
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
-            let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            let (w, h) = fitted(st, ctx, id, max - keys).1;
+            (w, (h + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -398,10 +444,8 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
-    let step = ((area.h - 20.0) / rows as f32).min(176.0);
-    for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+    let places = fitted(st, ui.ctx, id, area.h).0;
+    for (w, r) in list.iter().zip(places) {
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -412,20 +456,23 @@ fn app_windows(ui: &mut Ui, id: &str) {
 }
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
-    let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
-    let x = h.cut_right(26.0);
+    // The name begins where the picture does, and the cross ends with it.
+    let mut h = rect(r.x + FRAME + 2.0, r.y + 4.0, r.w - 2.0 * FRAME - 2.0, 28.0);
+    let x = h.cut_right(24.0);
     if closes {
-        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
+        ui.icon_button(x.center(24.0, 24.0).offset(5.0, 0.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd));
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
-    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    let shot = rect(r.x + FRAME, r.y + TITLE, r.w - 2.0 * FRAME, r.h - TITLE - FRAME);
     if shot.h <= 0.0 {
         return;
     }
-    ui.p.fill(shot, 9.0, ui.c.card);
     if !w.minimized {
         ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+        return;
+    }
+    ui.p.fill(shot, 9.0, ui.c.card);
+    if let Some(id) = ui.st.owner.get(&w.hwnd) {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);
@@ -473,7 +520,7 @@ mod tests {
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
-        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1, shape: 1.6 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
@@ -523,13 +570,32 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx { parts: 99, w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;
         assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
         st.cfg.home.media = true;
-        ctx.h = 300.0;
-        assert_eq!(size(&st, ctx, &what).1, 210.0);
+        ctx.h = 220.0;
+        assert!(size(&st, ctx, &what).1 <= 130.0);
+    }
+
+    #[test]
+    fn a_picture_fills_its_card() {
+        for shapes in [vec![16.0 / 9.0], vec![0.5], vec![3.5], vec![1.6, 1.0, 0.7, 2.4, 1.3, 1.78]] {
+            let (v, (w, h)) = cards(&shapes, PICTURE, 1200.0);
+            for (r, s) in v.iter().zip(&shapes) {
+                assert!(r.x >= AROUND && r.right() <= w - AROUND + 0.6 && r.y >= AROUND && r.bottom() <= h - AROUND + 0.1, "{r:?} in {w}x{h}");
+                let wide = r.w - 2.0 * FRAME;
+                if (NARROWEST..=WIDEST).contains(&(PICTURE * s)) {
+                    assert!((wide - PICTURE * s).abs() <= 0.5, "nothing is left beside the picture");
+                }
+            }
+            // As much room on the left as on the right, whatever is in the row.
+            let first: Vec<_> = v.iter().filter(|r| r.y == AROUND).collect();
+            assert!((first[0].x - (w - first[first.len() - 1].right())).abs() <= 1.0);
+        }
+        // On a narrow screen they go below each other.
+        assert_eq!(cards(&[1.6, 1.6], PICTURE, 300.0).0[1].y, AROUND + TITLE + PICTURE + FRAME + BETWEEN);
     }
 }

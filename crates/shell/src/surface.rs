@@ -252,6 +252,7 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
+    turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -279,6 +280,7 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
+            turned: false,
             held: None,
             out: Out::default(),
         })
@@ -489,7 +491,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Arrow(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -570,6 +572,17 @@ impl Page {
         }
         Ok(())
     }
+    /// The arrow points the other way while what it leads to is open.
+    pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
+        if std::mem::replace(&mut self.turned, on) == on {
+            return Ok(());
+        }
+        match self.sprites.values().find(|l| matches!(l.sprite.draw, Drawn::Arrow(..))).and_then(|l| l.pic.as_ref()) {
+            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 180.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            None => Ok(()),
+        }
+    }
+
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
@@ -791,7 +804,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

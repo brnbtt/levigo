@@ -49,6 +49,14 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the island on the left can show.
+    Part { Cpu, Gpu, Memory, Disk, Network, Weather, Media, Ai, Github, ScreenTime, Wallpaper }
+);
+choice!(
+    /// Whose Start opens: that of Windows, or of a program that has taken its place, or ours.
+    Start { Windows, Smooth }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -105,7 +113,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
-    /// Memory, processor and disk together. Only on the bar, never in the settings: they keep the three.
+    /// Only the panel; on the bar are its parts.
     Performance,
 }
 
@@ -128,14 +136,6 @@ impl Island {
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
-    }
-    /// The island of the bar this one is part of. The pill, the clock and the tray icons share one, called after the pill.
-    pub fn shared(self) -> Island {
-        match self {
-            Island::Status | Island::Tray => Island::Pill,
-            Island::Memory | Island::Cpu | Island::Disk => Island::Performance,
-            i => i,
-        }
     }
 }
 
@@ -172,6 +172,9 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    pub start: Start,
+    /// What StartAllBack was set to before we changed it.
+    pub start_before: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,31 +219,65 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// `None` until the first change, see `Bar::left`.
+    pub left: Option<Vec<Part>>,
+    /// The name of the graphics card on the bar; empty for the one with the most memory.
+    pub gpu: String,
+    /// The islands on the left and the right stand at the sides of the screen.
+    pub stick: bool,
+    pub round: Round,
+}
+
+/// How round the islands are, from 0 for corners to 1 for half circles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Round {
+    pub left: f32,
+    pub middle: f32,
+    pub right: f32,
+}
+impl Default for Round {
+    fn default() -> Self {
+        Self { left: 1.0, middle: 1.0, right: 1.0 }
+    }
 }
 
 impl Bar {
-    /// What is on the bar, from left to right. The shared island is where the clock is; the settings may have the pill elsewhere.
-    pub fn islands(&self) -> Vec<Island> {
-        let mut out = vec![];
-        for i in self.order.iter().filter(|i| !matches!(i, Island::Pill | Island::Tray)) {
-            if !out.contains(&i.shared()) {
-                out.push(i.shared());
-            }
+    /// What the island on the left shows, in this order. Before anything is chosen: what the original version had on the
+    /// bar, and the weather and the media, which it had elsewhere.
+    pub fn left(&self) -> Vec<Part> {
+        self.left.clone().unwrap_or_else(|| {
+            let of = |i: &Island| match i {
+                Island::Cpu => Some(Part::Cpu),
+                Island::Memory => Some(Part::Memory),
+                Island::Disk => Some(Part::Disk),
+                Island::Network => Some(Part::Network),
+                Island::Ai => Some(Part::Ai),
+                Island::Github => Some(Part::Github),
+                Island::ScreenTime => Some(Part::ScreenTime),
+                Island::Wallpaper => Some(Part::Wallpaper),
+                _ => None,
+            };
+            self.order.iter().filter_map(of).chain([Part::Weather, Part::Media]).collect()
+        })
+    }
+    /// Put a part at the end, or take it away.
+    pub fn toggle_part(&mut self, p: Part) {
+        let mut v = self.left();
+        if v.contains(&p) {
+            v.retain(|x| *x != p);
+        } else {
+            v.push(p);
         }
-        out
+        self.left = Some(v);
     }
-    /// The parts of the performance island, in the order of the settings.
-    pub fn measured(&self) -> impl Iterator<Item = Island> + '_ {
-        self.order.iter().copied().filter(|i| i.shared() == Island::Performance)
-    }
-    /// Move an island of the bar in front of another one, or to the end.
-    pub fn arrange(&mut self, who: Island, before: Option<Island>) {
-        // What says where a shared island is.
-        let stands = |i: Island, of: Island| i.shared() == of && !matches!(i, Island::Pill | Island::Tray);
-        let (moved, mut rest): (Vec<_>, Vec<_>) = self.order.iter().partition(|i| stands(**i, who));
-        let at = before.and_then(|b| rest.iter().position(|i| stands(*i, b))).unwrap_or(rest.len());
-        rest.splice(at..at, moved);
-        self.order = rest;
+    pub fn move_part(&mut self, p: Part, by: isize) {
+        let mut v = self.left();
+        if let Some(i) = v.iter().position(|x| *x == p) {
+            let to = (i as isize + by).clamp(0, v.len() as isize - 1) as usize;
+            crate::layout::move_item(&mut v, i, to);
+        }
+        self.left = Some(v);
     }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
@@ -350,6 +387,8 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            start: Start::Windows,
+            start_before: None,
         }
     }
 }
@@ -389,6 +428,10 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            left: None,
+            gpu: String::new(),
+            stick: false,
+            round: Round::default(),
         }
     }
 }
@@ -437,6 +480,35 @@ impl Ai {
         }
     }
 }
+/// The Start menus to choose from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartMenu {
+    Windows,
+    StartAllBack,
+    Smooth,
+}
+impl StartMenu {
+    /// Which one opens now. StartAllBack passes Start on to Windows while its setting is not 0.
+    pub fn now(ours: Start, startallback: Option<u32>) -> StartMenu {
+        match (ours, startallback) {
+            (Start::Smooth, _) => StartMenu::Smooth,
+            (_, Some(0)) => StartMenu::StartAllBack,
+            _ => StartMenu::Windows,
+        }
+    }
+    /// What choosing it writes to the setting of StartAllBack, if anything, and what to remember of it. `now` is the setting as it
+    /// is, if that program is here; `before` what it was when we first changed it.
+    pub fn choose(self, now: Option<u32>, before: Option<u32>) -> (Option<u32>, Option<u32>) {
+        let Some(now) = now else { return (None, before) };
+        let (to, keep) = match self {
+            StartMenu::StartAllBack => (0, before.or(Some(now).filter(|n| *n != 0))),
+            StartMenu::Windows => (before.filter(|b| *b != 0).unwrap_or(1), None),
+            StartMenu::Smooth => (before.unwrap_or(now), None),
+        };
+        (Some(to).filter(|t| *t != now), keep)
+    }
+}
+
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -487,6 +559,13 @@ impl Config {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
+        }
+        if let Some(v) = &mut self.bar.left {
+            let mut seen = std::collections::HashSet::new();
+            v.retain(|p| seen.insert(*p as u8));
+        }
+        for r in [&mut self.bar.round.left, &mut self.bar.round.middle, &mut self.bar.round.right] {
+            *r = if r.is_finite() { r.clamp(0.0, 1.0) } else { 1.0 };
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -554,26 +633,37 @@ mod tests {
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
     #[test]
-    fn islands_that_belong_together_share_one() {
-        use Island::*;
-        let mut b = Bar { order: vec![Pill, Apps, Disk, Cpu, Memory, Tray, Status], ..Default::default() };
-        assert_eq!(b.islands(), [Apps, Performance, Pill], "the home panel is where the clock is");
-        assert_eq!(b.measured().collect::<Vec<_>>(), [Disk, Cpu, Memory]);
-        // Dragging moves all of it, and the settings still know the parts.
-        b.arrange(Performance, Some(Apps));
-        assert_eq!((b.islands(), b.order.clone()), (vec![Performance, Apps, Pill], vec![Pill, Disk, Cpu, Memory, Apps, Tray, Status]));
-        b.arrange(Pill, Some(Performance));
-        assert_eq!(b.islands(), [Pill, Performance, Apps]);
-        b.arrange(Pill, None);
-        assert_eq!(b.islands(), [Performance, Apps, Pill]);
-        let mut parts = b.order.clone();
-        parts.sort();
-        assert_eq!(parts, [Status, Pill, Apps, Memory, Cpu, Disk, Tray]);
-        // Apart in the settings, they still are one, at the place of the first.
-        b.order = vec![Cpu, Apps, Memory, Status, Pill];
-        assert_eq!(b.islands(), [Performance, Apps, Pill]);
-        b.order.retain(|i| i.shared() != Performance);
-        assert_eq!(b.islands(), [Apps, Pill]);
+    fn the_left_island_begins_with_what_was_on_the_bar() {
+        use Part::*;
+        let mut c = Config::parse("[bar]\norder = [\"pill\", \"disk\", \"cpu\", \"memory\", \"apps\", \"tray\", \"status\"]");
+        assert_eq!(c.bar.left(), [Disk, Cpu, Memory, Weather, Media]);
+        c.bar.toggle_part(Disk);
+        c.bar.toggle_part(Gpu);
+        c.bar.move_part(Gpu, -1);
+        c.bar.move_part(Cpu, -1);
+        assert_eq!(c.bar.left(), [Cpu, Memory, Weather, Gpu, Media]);
+        c.bar.round.left = 0.25;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // Nothing at all is a choice too, and one thing twice is not.
+        assert_eq!(Config::parse("[bar]\nleft = []").bar.left(), []);
+        let c = Config::parse("[bar]\nleft = [\"gpu\", \"gpu\"]\n[bar.round]\nleft = 7.0\n");
+        assert_eq!((c.bar.left(), c.bar.round.left, c.bar.round.right), (vec![Gpu], 1.0, 1.0));
+    }
+    #[test]
+    fn choosing_a_start_menu() {
+        use StartMenu::*;
+        assert_eq!([StartMenu::now(Start::Windows, Some(1)), StartMenu::now(Start::Windows, Some(0)), StartMenu::now(Start::Windows, None)], [Windows, StartAllBack, Windows]);
+        assert_eq!(StartMenu::now(Start::Smooth, Some(0)), Smooth);
+        // There and back again, by way of either.
+        assert_eq!(StartAllBack.choose(Some(1), None), (Some(0), Some(1)));
+        for other in [Windows, Smooth] {
+            assert_eq!(other.choose(Some(0), Some(1)), (Some(1), None));
+        }
+        // Whoever had its menu before we came keeps it, except for that of Windows.
+        assert_eq!(StartAllBack.choose(Some(0), None), (None, None));
+        assert_eq!((Smooth.choose(Some(0), None), Windows.choose(Some(0), None)), ((None, None), (Some(1), None)));
+        // Without that program there is nothing to write.
+        assert_eq!(Windows.choose(None, None), (None, None));
     }
     #[test]
     fn languages_round_trip() {
