@@ -1,8 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Part, StartMenu};
+use smooth_core::config::{AppsOn, Config, Island, Part, StartMenu};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -214,8 +213,6 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -304,8 +301,6 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
     Update,
 }
 
@@ -358,8 +353,6 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
-    /// Agents that wait or work, when there is nothing else to tell.
-    Agents,
     Volume,
     Toast,
     Shot,
@@ -423,8 +416,6 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
-    pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -489,7 +480,6 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
-            agents: None,
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -652,31 +642,15 @@ impl State {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
         } else if media && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
         }
     }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
-    }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
-            all().filter(|a| a.phase == Phase::Working).collect()
-        } else {
-            waiting
-        }
-    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains(w))
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {

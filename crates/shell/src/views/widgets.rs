@@ -243,7 +243,7 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
+    let lines = trouble(p, now).is_some() as u8;
     26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
 }
 fn plans_height(st: &State) -> f32 {
@@ -320,9 +320,6 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if let Some(t) = trouble(p, now) {
         ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
-    }
-    if p.spare > 0 {
-        ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
 }
 
