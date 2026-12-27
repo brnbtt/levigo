@@ -11,6 +11,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -47,6 +48,10 @@ pub enum Msg {
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
+    /// The file of the island on the left was written.
+    Left,
+    /// The first lines of files on it.
+    Texts(HashMap<String, String>),
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -99,6 +104,21 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// The first line of each file, as far as there is room for it. A file may be on a drive that takes its time.
+pub fn texts(link: &Link, paths: Vec<String>) {
+    let link = link.clone();
+    thread("texts", move || {
+        use std::io::Read;
+        let first = |p: &String| {
+            let mut b = vec![];
+            std::fs::File::open(p).ok()?.take(512).read_to_end(&mut b).ok()?;
+            let t = String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').lines().next()?.trim().chars().take(60).collect::<String>();
+            Some((p.clone(), t))
+        };
+        link.send(Msg::Texts(paths.iter().filter_map(first).collect()));
+    });
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

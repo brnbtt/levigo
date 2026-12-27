@@ -39,7 +39,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Carry => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(_)) && self.panel().is_some() {
@@ -412,6 +412,8 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Left(e) => self.edit_left(e),
+            Act::Widget(n) => self.pick_widget(n),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -667,7 +669,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Label | Field::Content => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -677,6 +679,7 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Label | Field::Content => self.widget_field(f, t),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

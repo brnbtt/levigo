@@ -4,10 +4,11 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Part};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::widgets::{Kind as W, Piece, Widget};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = PILL_H;
@@ -24,7 +25,7 @@ pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
+pub struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
     sh: &'u Shared,
     c: Palette,
@@ -67,33 +68,61 @@ pub fn pill_height(st: &State) -> f32 {
         _ => PILL_H,
     }
 }
+/// How wide the widget is on the bar, for the settings.
+pub fn width(st: &State, sh: &Shared, w: &Widget) -> f32 {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    reading(&mut f, st, w);
+    f.x
+}
+/// The widget alone, at the left of the area.
+pub fn sample(ui: &mut Ui, w: &Widget) {
+    let (st, c, sh) = (ui.st, ui.c, ui.p.shared());
+    let h = ui.p.area().h;
+    reading(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, w);
+}
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
-/// What a part of the left island says, in words.
-fn detail(st: &State, i: Part) -> String {
+/// The disk a widget is about: the one with its letter, or the first.
+fn disk<'x>(st: &'x State, w: &Widget) -> Option<&'x smooth_platform::stats::Disk> {
+    let letter = w.drive.chars().next().map(|c| c.to_ascii_uppercase());
+    match letter {
+        Some(l) => st.stats.disks.iter().find(|d| d.letter == l),
+        None => st.stats.disks.first(),
+    }
+}
+/// The date and the minutes of the day a clock shows.
+fn moment(st: &State, w: &Widget) -> (Date, i64) {
+    let t = w.zone.map_or(st.now, |z| utc(st) + (z * 3600.0) as i64);
+    (Date::of(t), minutes(t))
+}
+/// What a widget says, in words.
+fn detail(st: &State, w: &Widget) -> String {
     let s = &st.stats;
-    match i {
-        Part::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
-        Part::Cpu => percent(s.cpu),
-        Part::Gpu => st
-            .bar_gpu()
+    match w.kind {
+        W::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
+        W::Cpu => percent(s.cpu),
+        W::Gpu => st
+            .gpu_of(&w.card)
             .map_or(String::new(), |(_, g)| [Some(g.name.clone()), g.load.map(percent), g.temperature.map(|t| format!("{} °C", t.round()))].into_iter().flatten().collect::<Vec<_>>().join(", ")),
-        Part::Weather => st.weather.as_ref().map_or(String::new(), |w| degrees(st, w.temp)),
-        Part::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
+        W::Weather => st.weather.as_ref().map_or(String::new(), |w| degrees(st, w.temp)),
+        W::Disk => disk(st, w).map_or(String::new(), |d| match w.what.unwrap_or(DiskShows::Free) {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
-        Part::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
-        Part::Ai => {
+        W::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        W::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
-        Part::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        W::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        W::Clock => st.clock(moment(st, w).1),
+        W::Text => w.text.clone(),
+        W::File => st.texts.get(&w.path).cloned().unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -320,172 +349,284 @@ fn status(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(6.0);
 }
 
-/// What a click on a part of the left island does.
-fn opens(st: &State, p: Part) -> Act {
+/// What a click on a widget does.
+fn opens(st: &State, w: &Widget) -> Act {
     let widget = |i| Act::Toggle(What::Widget(i));
-    match p {
-        Part::Cpu => Act::Monitor(Perf::Cpu),
-        Part::Gpu => Act::Monitor(Perf::Gpu(st.bar_gpu().map_or(0, |g| g.0))),
-        Part::Memory => Act::Monitor(Perf::Memory),
-        Part::Disk => Act::Monitor(Perf::Volume(st.stats.disks.first().map_or('C', |d| d.letter))),
-        Part::Network => Act::Monitor(Perf::Network),
-        Part::Weather => Act::Toggle(What::Weather),
-        Part::Media => Act::Toggle(What::Home),
-        Part::Ai => widget(Island::Ai),
-        Part::Github => widget(Island::Github),
-        Part::ScreenTime => widget(Island::ScreenTime),
-        Part::Wallpaper => widget(Island::Wallpaper),
+    match w.kind {
+        _ if st.app(&w.open).is_some() => Act::App(w.open.clone()),
+        _ if !w.open.is_empty() => Act::Url(w.open.clone()),
+        W::Cpu => Act::Monitor(Perf::Cpu),
+        W::Gpu => Act::Monitor(Perf::Gpu(st.gpu_of(&w.card).map_or(0, |g| g.0))),
+        W::Memory => Act::Monitor(Perf::Memory),
+        W::Disk => Act::Monitor(Perf::Volume(disk(st, w).map_or('C', |d| d.letter))),
+        W::Network => Act::Monitor(Perf::Network),
+        W::Weather => Act::Toggle(What::Weather),
+        W::Media | W::Clock => Act::Toggle(What::Home),
+        W::Ai => widget(Island::Ai),
+        W::Github => widget(Island::Github),
+        W::ScreenTime => widget(Island::ScreenTime),
+        W::Wallpaper => widget(Island::Wallpaper),
+        W::File if !w.path.is_empty() => Act::Url(w.path.clone()),
+        W::File | W::Text | W::Launch | W::Divider | W::Space => Act::None,
     }
 }
 /// Whether there is anything to show of it.
-fn there(st: &State, p: Part) -> bool {
-    match p {
-        Part::Weather => st.weather.is_some(),
-        Part::Media => st.pill() != Pill::Idle,
+fn there(st: &State, k: W) -> bool {
+    match k {
+        W::Weather => st.weather.is_some(),
+        W::Media => st.pill() != Pill::Idle,
         _ => true,
     }
 }
-/// The island on the left: the parts that were chosen, as many as there is room for. What the pill has to say stands where the media
+/// The island on the left: the widgets of its file, as many as there is room for. What the pill has to say stands where the media
 /// are, or at the beginning if they are not wanted: a notification has to go somewhere.
 fn left(f: &mut Flow, st: &State, ctx: Ctx) {
-    let mut parts = st.cfg.bar.left();
-    parts.truncate(ctx.parts);
-    parts.retain(|p| there(st, *p));
-    if !parts.contains(&Part::Media) && there(st, Part::Media) {
-        parts.insert(0, Part::Media);
+    let media = Widget::new(W::Media);
+    let mut list: Vec<&Widget> = st.left.widgets.iter().take(ctx.parts).filter(|w| there(st, w.kind)).collect();
+    if !list.iter().any(|w| w.kind == W::Media) && there(st, W::Media) {
+        list.insert(0, &media);
     }
     let c = f.c;
-    let last = parts.len();
-    for (n, p) in parts.into_iter().enumerate() {
-        if p == Part::Media {
-            if n > 0 {
-                f.gap(4.0);
-                f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, c.line));
+    let line = |f: &mut Flow| f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, c.line));
+    let last = list.len();
+    let apart = |k: Option<&&Widget>| k.is_some_and(|w| !matches!(w.kind, W::Divider | W::Space));
+    for (n, w) in list.iter().enumerate() {
+        match w.kind {
+            W::Media => {
+                if n > 0 && apart(list.get(n - 1)) {
+                    f.gap(4.0);
+                    line(f);
+                }
+                live(f, st);
+                if apart(list.get(n + 1)) {
+                    line(f);
+                    f.gap(4.0);
+                }
+                continue;
             }
-            live(f, st);
-            if n + 1 < last {
-                f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, c.line));
-                f.gap(4.0);
+            W::Divider => {
+                f.gap(5.0);
+                line(f);
+                f.gap(5.0);
+                continue;
             }
-            continue;
+            W::Space => {
+                f.gap(w.width.unwrap_or(12.0));
+                continue;
+            }
+            _ => {}
         }
         f.gap(if n == 0 { 6.0 } else { 0.0 });
-        let what = detail(st, p);
+        let what = detail(st, w);
         // Without words on it, it says them when pointed at.
-        let tip = match p {
-            Part::Ai if st.cfg.ai.detail == Detail::Rings => Some(what.clone()),
-            Part::Gpu => Some(what.clone()),
+        let tip = match w.kind {
+            W::Ai if st.cfg.ai.detail == Detail::Rings => Some(what.clone()),
+            W::Gpu | W::Disk => Some(what.clone()),
+            W::Launch => Some(launches(st, w)),
             _ => None,
         };
-        chunk(f, Chunk { label: super::settings::part_name(p), detail: what, tip, act: opens(st, p), alt: Act::Open(What::Menu(Menu::Bar)), pad: 9.0 }, |f| reading(f, st, p));
+        let label = if w.label.is_empty() { super::settings::kind_name(w.kind) } else { &w.label };
+        chunk(f, Chunk { label, detail: what, tip, act: opens(st, w), alt: Act::Open(What::Menu(Menu::Bar)), pad: 9.0 }, |f| reading(f, st, w));
         f.gap(if n + 1 == last { 6.0 } else { 0.0 });
     }
 }
+/// What a shortcut leads to, in words.
+fn launches(st: &State, w: &Widget) -> String {
+    if !w.label.is_empty() {
+        w.label.clone()
+    } else if st.app(&w.open).is_some() {
+        st.app_name(&w.open)
+    } else if w.open.contains("://") {
+        w.open.split("//").nth(1).unwrap_or(&w.open).split('/').next().unwrap_or("").into()
+    } else {
+        smooth_platform::util::file_stem(&w.open)
+    }
+}
 
-/// One part of it.
-fn reading(f: &mut Flow, st: &State, p: Part) {
-    let c = f.c;
+/// One widget. Each piece keeps its distance from the one before it.
+pub fn reading(f: &mut Flow, st: &State, w: &Widget) {
+    let mut c = f.c;
+    if let Some(own) = w.tint() {
+        c.accent = own;
+    }
+    // Rings take their colours from there.
+    let before = std::mem::replace(&mut f.c, c);
+    let start = f.x;
     let day = Date::of(st.now);
-    match p {
-        Part::Weather => {
-            let Some(w) = &st.weather else { return };
-            f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-            f.gap(5.0);
-            f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+    let on = |p: Piece| w.shows(p);
+    macro_rules! space {
+        ($w:expr) => {
+            if f.x > start {
+                f.gap($w);
+            }
+        };
+    }
+    macro_rules! label {
+        ($usual:expr) => {
+            if on(Piece::Label) {
+                space!(7.0);
+                f.text(if w.label.is_empty() { $usual } else { &w.label }, 11.0, 600, c.dim);
+            }
+        };
+    }
+    match w.kind {
+        W::Weather => {
+            if let Some(now) = &st.weather {
+                if on(Piece::Icon) {
+                    f.text(sky_glyph(now.sky, now.day), 14.0, 400, c.text);
+                }
+                label!(st.cfg.weather.town.as_ref().map_or("", |t| &t.name));
+                if on(Piece::Value) {
+                    space!(5.0);
+                    f.text(&degrees(st, now.temp), 13.0, 600, c.text);
+                }
+                if let (true, Some(d)) = (on(Piece::Detail), now.days.first()) {
+                    space!(6.0);
+                    f.text(&format!("{} / {}", degrees(st, d.2), degrees(st, d.1)), 12.5, 400, c.dim);
+                }
+            }
         }
-        Part::Gpu => {
-            f.text("GPU", 11.0, 600, c.dim);
-            f.gap(7.0);
-            let g = st.bar_gpu().map(|g| g.1);
-            f.sized(&g.and_then(|g| g.load).map_or("–".into(), percent), "88%", 13.0, 600, c.text);
-            if let Some(t) = g.and_then(|g| g.temperature) {
-                f.gap(6.0);
+        W::Gpu => {
+            let g = st.gpu_of(&w.card).map(|g| g.1);
+            let load = g.and_then(|g| g.load);
+            if on(Piece::Icon) {
+                gauge(f, load.unwrap_or(0.0), g::SCREEN);
+            }
+            label!("GPU");
+            if on(Piece::Value) {
+                space!(7.0);
+                f.sized(&load.map_or("–".into(), percent), "88%", 13.0, 600, c.text);
+            }
+            if let (true, Some(t)) = (on(Piece::Detail), g.and_then(|g| g.temperature)) {
+                space!(6.0);
                 f.sized(&format!("{} °C", t.round()), "88 °C", 12.5, 400, c.dim);
             }
         }
-        Part::Media => {}
-        Part::Memory => {
+        W::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
-            gauge(f, v, g::MEMORY);
-            f.gap(8.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(6.0);
-            f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            if on(Piece::Icon) {
+                gauge(f, v, g::MEMORY);
+            }
+            label!("RAM");
+            if on(Piece::Value) {
+                space!(8.0);
+                f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            }
+            if on(Piece::Detail) {
+                space!(6.0);
+                f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
+            }
         }
-        Part::Cpu => {
+        W::Cpu => {
             let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
-            f.gap(7.0);
-            f.sized(&percent(v), "88%", 13.0, 600, c.text);
-            f.gap(8.0);
-            f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-                while h.len() < 30 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
-            });
-        }
-        Part::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
-            match st.cfg.bar.disk {
-                DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
-                    f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
-                }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), "88%", 13.0, 600, c.text);
-                }
+            if on(Piece::Icon) {
+                f.icon(g::CPU, 15.0, c.dim);
+            }
+            label!("CPU");
+            if on(Piece::Value) {
+                space!(7.0);
+                f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            }
+            if on(Piece::Chart) {
+                space!(8.0);
+                let h: Vec<f32> = st.cpu.iter().copied().collect();
+                sparkline(f, &h, load_color(&c, v));
             }
         }
-        Part::Network => {
+        W::Disk => {
+            let d = disk(st, w).cloned().unwrap_or_default();
+            let what = w.what.unwrap_or(DiskShows::Free);
+            if on(Piece::Icon) {
+                let v = match what {
+                    DiskShows::Free if d.total > 0 => 1.0 - d.free as f32 / d.total as f32,
+                    DiskShows::Free => 0.0,
+                    DiskShows::Activity => d.busy,
+                };
+                gauge(f, v, g::DISK);
+            }
+            let letter = format!("{}:", if d.total > 0 { d.letter } else { 'C' });
+            label!(&letter);
+            if on(Piece::Value) {
+                space!(8.0);
+                match what {
+                    DiskShows::Free => f.text(&bytes(d.free), 13.0, 600, c.text),
+                    DiskShows::Activity => f.sized(&percent(d.busy), "88%", 13.0, 600, c.text),
+                }
+            }
+            if on(Piece::Detail) {
+                space!(5.0);
+                f.text(if what == DiskShows::Free { tr("free") } else { tr("active") }, 12.5, 400, c.dim);
+            }
+        }
+        W::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
-            }
-        }
-        Part::Ai => {
-            let mut any = false;
-            let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
-                // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
-                    }
-                });
-                return;
-            }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
-                f.gap(if any { 12.0 } else { 0.0 });
-                any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
-                f.gap(7.0);
-                if cfg.detail == Detail::Names {
-                    f.text(&p.name, 12.5, 400, c.dim);
-                    f.gap(5.0);
+                if on(Piece::Icon) {
+                    space!(8.0);
+                    f.text(&glyph.to_string(), 13.0, 600, c.accent);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                if on(Piece::Value) {
+                    space!(if on(Piece::Icon) { 4.0 } else { 8.0 });
+                    f.sized(&speed(v), "88.8 MB/s", 12.5, 400, c.text);
+                }
             }
-            if !any {
-                f.icon(g::BOLT, 14.0, c.dim);
-                f.gap(7.0);
-                f.text(tr("AI limits"), 12.5, 400, c.dim);
+            if on(Piece::Chart) {
+                space!(8.0);
+                let most = st.traffic.iter().map(|t| t.0 + t.1).fold(100_000.0, f32::max);
+                let h: Vec<f32> = st.traffic.iter().map(|t| (t.0 + t.1) / most).collect();
+                sparkline(f, &h, c.accent);
             }
         }
-        Part::Github => {
+        W::Clock => {
+            let (d, m) = moment(st, w);
+            if on(Piece::Icon) {
+                f.icon(g::CLOCK, 14.0, c.dim);
+            }
+            let zone = w.zone.map_or(String::new(), |z| format!("UTC{z:+}"));
+            if !w.label.is_empty() || !zone.is_empty() {
+                label!(&zone);
+            }
+            if on(Piece::Value) {
+                space!(7.0);
+                f.sized(&st.clock(m), &st.clock(20 * 60), 13.0, 600, c.text);
+            }
+            if on(Piece::Detail) {
+                space!(6.0);
+                f.text(&format!("{} {}", weekday_short(d.weekday()), d.d), 12.5, 400, c.dim);
+            }
+        }
+        W::Text => {
+            let t = if w.text.is_empty() { tr("Text") } else { &w.text };
+            f.text(t, 13.0, 600, w.tint().unwrap_or(c.text));
+        }
+        W::File => {
+            if on(Piece::Icon) {
+                f.icon(g::FILE, 14.0, c.dim);
+            }
+            if !w.label.is_empty() {
+                label!("");
+            }
+            if on(Piece::Value) {
+                space!(7.0);
+                let t = st.texts.get(&w.path).map_or("–", |t| t.as_str());
+                f.text(t, 13.0, 600, w.tint().unwrap_or(c.text));
+            }
+        }
+        W::Launch => {
+            if on(Piece::Icon) {
+                f.add(20.0, |ui, r| {
+                    let web = w.open.is_empty() || w.open.contains("://");
+                    let i = if web { IconRef::Glyph(g::GLOBE) } else { IconRef::App(w.open.clone()) };
+                    ui.picture(&i, r.center(20.0, 20.0))
+                });
+            }
+            if on(Piece::Label) {
+                space!(7.0);
+                f.text(&launches(st, w), 13.0, 600, c.text);
+            }
+        }
+        W::Ai => limits(f, st),
+        W::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
             f.icon(g::CODE, 14.0, c.dim);
             f.gap(8.0);
@@ -499,7 +640,7 @@ fn reading(f: &mut Flow, st: &State, p: Part) {
                 f.gap(if i > 0 { 3.0 } else { 0.0 });
             }
         }
-        Part::ScreenTime => {
+        W::ScreenTime => {
             for (id, _) in st.screen.top(day, 3) {
                 f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
                 f.gap(3.0);
@@ -507,7 +648,7 @@ fn reading(f: &mut Flow, st: &State, p: Part) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
-        Part::Wallpaper => {
+        W::Wallpaper => {
             f.add(74.0, |ui, r| {
                 let r = r.center(74.0, 32.0);
                 match &st.wallpaper {
@@ -516,6 +657,52 @@ fn reading(f: &mut Flow, st: &State, p: Part) {
                 }
             });
         }
+        W::Media | W::Divider | W::Space => {}
+    }
+    f.c = before;
+}
+/// The last minute of something as a small line.
+fn sparkline(f: &mut Flow, values: &[f32], col: Color) {
+    f.add(52.0, |ui, r| {
+        let mut h = values.to_vec();
+        while h.len() < 30 {
+            h.insert(0, 0.0);
+        }
+        ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, col, true);
+    });
+}
+/// The limits of AI accounts.
+fn limits(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let mut any = false;
+    let cfg = &st.cfg.ai;
+    if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+        // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+        f.add(24.0, |ui, r| {
+            for (i, (_, w)) in on_bar(st).take(3).enumerate() {
+                let v = w.used / 100.0;
+                ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+            }
+        });
+        return;
+    }
+    for (p, w) in on_bar(st) {
+        let v = w.used / 100.0;
+        let shown = cfg.shown(v);
+        f.gap(if any { 12.0 } else { 0.0 });
+        any = true;
+        f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+        f.gap(7.0);
+        if cfg.detail == Detail::Names {
+            f.text(&p.name, 12.5, 400, c.dim);
+            f.gap(5.0);
+        }
+        f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+    }
+    if !any {
+        f.icon(g::BOLT, 14.0, c.dim);
+        f.gap(7.0);
+        f.text(tr("AI limits"), 12.5, 400, c.dim);
     }
 }
 
@@ -853,11 +1040,11 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.track = Some(smooth_platform::media::Track { title: "Song".into(), playing: true, ..track() });
-        assert_eq!((st.pill(), there(&st, Part::Media)), (Pill::Media, true));
-        st.cfg.bar.left = Some(vec![Part::Cpu]);
-        assert_eq!((st.pill(), there(&st, Part::Media)), (Pill::Idle, false));
+        assert_eq!((st.pill(), there(&st, W::Media)), (Pill::Media, true));
+        st.left.widgets = vec![Widget::new(W::Cpu)];
+        assert_eq!((st.pill(), there(&st, W::Media)), (Pill::Idle, false));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(9));
-        assert!(there(&st, Part::Media), "the volume is shown all the same");
+        assert!(there(&st, W::Media), "the volume is shown all the same");
     }
     fn track() -> smooth_platform::media::Track {
         smooth_platform::media::Track {

@@ -40,6 +40,8 @@ pub enum Grab {
     App(String, isize),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The settings, held at this point of theirs.
+    Sheet(f32, f32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -162,6 +164,10 @@ impl App {
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Window => {}
+            Grab::Sheet(gx, gy) => {
+                let (gx, gy) = (*gx, *gy);
+                self.st.sheet_at = self.screens[n].carry_sheet(&self.st, x - gx, y - gy).or(self.st.sheet_at);
+            }
         }
     }
 
@@ -368,6 +374,10 @@ impl App {
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
             }
+            (Act::Carry, Button::Left) => {
+                self.set_field(None);
+                Grab::Sheet(x - r.x, y - r.y)
+            }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
@@ -462,6 +472,8 @@ impl App {
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Window => self.drop_window(),
+            // Those who read the screen aloud learn where it is now.
+            Grab::Sheet(..) => self.dirty |= topic::VIEW,
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -489,7 +501,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Sheet(..) => {}
         }
     }
 
@@ -532,9 +544,14 @@ impl App {
                 self.set(|c| match i {
                     Island::Pill => c.bar.round.left = v,
                     Island::Status => c.bar.round.right = v,
+                    Island::Performance => c.bar.round.panels = v,
                     _ => c.bar.round.middle = v,
                 })
             }
+            Slide::Shadow => self.set(|c| c.bar.shadow = (v * 40.0).round() / 20.0),
+            Slide::Rim => self.set(|c| c.bar.rim = (v * 40.0).round() / 20.0),
+            Slide::Gap => self.set(|c| c.bar.gap = (v * Bar::GAP_MAX).round()),
+            Slide::Margin => self.set(|c| c.bar.margin = (v * Bar::MARGIN_MAX).round()),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }

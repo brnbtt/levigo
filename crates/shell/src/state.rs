@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::badge::Badge;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{AppsOn, Badges, Config, Island, Part, StartMenu};
+use smooth_core::config::{AppsOn, Badges, Config, Island, StartMenu};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -12,6 +12,7 @@ use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_core::widgets::{Kind, Layout, Widget};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -93,7 +94,10 @@ pub enum Menu {
 pub enum Page {
     General,
     Look,
+    Islands,
     Bar,
+    /// The island on the left.
+    Left,
     Home,
     Search,
     Alerts,
@@ -104,7 +108,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Islands, Page::Bar, Page::Left, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,6 +134,9 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// Of the widget that is picked: its label, and what it is about.
+    Label,
+    Content,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -142,8 +150,12 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
-    /// How round an island is.
+    /// How round an island is; `Performance` stands for the panels.
     Round(Island),
+    Shadow,
+    Rim,
+    Gap,
+    Margin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +165,17 @@ pub enum Session {
     SignOut,
     Restart,
     ShutDown,
+}
+
+/// A change to the island on the left.
+#[derive(Clone)]
+pub enum Edit {
+    Add(Kind),
+    Remove(usize),
+    Move(usize, isize),
+    Change(usize, Rc<dyn Fn(&mut Widget)>),
+    /// As it was before there was a file.
+    Reset,
 }
 
 /// A change to the settings.
@@ -178,6 +201,8 @@ pub enum Act {
     /// The menu Windows has for its volume icon, if it was clicked between these two places, or else the menu of the bar.
     VolumeMenu(f32, f32),
     Close,
+    /// Takes the settings along with the pointer.
+    Carry,
     App(String),
     Windows(String),
     Launch(String),
@@ -250,6 +275,8 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
+    Left(Edit),
+    Widget(Option<usize>),
     Autostart(bool),
     Claude(Claude),
     Update,
@@ -385,6 +412,15 @@ pub enum Pill {
 
 pub struct State {
     pub cfg: Config,
+    /// The island on the left, and what is wrong with its file.
+    pub left: Layout,
+    pub left_error: Option<String>,
+    /// The widget the settings show in full.
+    pub picked: Option<usize>,
+    /// Where the settings were taken, until the end of this run.
+    pub sheet_at: Option<(f32, f32)>,
+    /// The first lines of the files on it.
+    pub texts: HashMap<String, String>,
     pub look: os::util::SystemLook,
     pub pal: Palette,
     /// Taken from the wallpaper.
@@ -498,6 +534,11 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            left: Layout::before(&cfg.bar),
+            left_error: None,
+            picked: None,
+            sheet_at: None,
+            texts: Default::default(),
             cfg,
             look,
             accent,
@@ -659,7 +700,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let media = self.cfg.bar.left().contains(&Part::Media);
+        let media = self.has(Kind::Media);
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
@@ -735,10 +776,15 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
-    /// The graphics card on the bar and its number: the chosen one, or the one with the most memory of its own.
-    pub fn bar_gpu(&self) -> Option<(usize, &os::perf::Gpu)> {
+    /// Whether a widget of this kind is on the left.
+    pub fn has(&self, k: Kind) -> bool {
+        self.left.widgets.iter().any(|w| w.kind == k)
+    }
+    /// The graphics card with this in its name and its number, or else the one with the most memory of its own.
+    pub fn gpu_of(&self, card: &str) -> Option<(usize, &os::perf::Gpu)> {
         let all = || self.gpus.iter().enumerate();
-        all().find(|g| g.1.name == self.cfg.bar.gpu).or_else(|| all().max_by_key(|g| g.1.dedicated))
+        let card = card.to_lowercase();
+        all().find(|g| !card.is_empty() && g.1.name.to_lowercase().contains(&card)).or_else(|| all().max_by_key(|g| g.1.dedicated))
     }
     pub fn start_menu(&self) -> StartMenu {
         StartMenu::now(self.cfg.general.start, self.startallback)

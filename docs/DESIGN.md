@@ -6,7 +6,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
 
 This is smooth-v.orange, a personal version of [Smooth](https://github.com/fursonek/smooth). What differs from the original:
 
-- **Three islands.** On the left `Island::Pill`: the parts chosen in the settings (`Bar::left`), with what the pill has to say where the media are. In the
+- **Three islands.** On the left `Island::Pill`: the widgets of `left-island.json` (`core/widgets.rs`, `shell/left.rs`, [LEFT-ISLAND.md](LEFT-ISLAND.md)), with what the pill has to say where the media are. In the
   middle the apps. On the right `Island::Status`: tray icons, one button for microphone, network and sound, and the clock. `layout::three` places them,
   together in the middle or with the outer ones at the sides. The settings keep the `order` of the original, so it can still read the file.
 - **Panels float** above what was pressed and the islands stay where they are. Home and Quick settings begin or end
@@ -20,6 +20,14 @@ This is smooth-v.orange, a personal version of [Smooth](https://github.com/furso
   class, which is named after an address in `SndVolSSO.dll`, and the message is a number read from that file. If it is not found, the sound settings open.
 - **The performance panel** (`platform/perf.rs`, `views/perf.rs`) reads the counters of Windows once a second while it is open and lets go of them when it
   closes. The temperature of a graphics card comes from the display driver through `D3DKMTQueryAdapterInfo`. What cannot be read is left out.
+- **App icons say what waits there** (`State::mark`). Four sources, the first that applies: the overlay icon the program has set, the badge a packaged app gave to
+  Windows, notifications since the app was last in front, a window that flashes. Overlay icons and progress arrive through `platform/tasklist.rs`: programs find
+  the window for them by the property `TaskbandHWND` of the first `Shell_TrayWnd`, which is ours, and the messages are passed on to Explorer. Badges are read from
+  the list of notifications Windows keeps. Overlay icons set before this program started are not known until the program sets them again.
+- **Between the islands there is nothing.** The input window is cut to the islands, so the mouse always reached what is behind. What kept windows away is the strip
+  reserved for the bar; `bar.reserve_space` decides about it. Explorer's hidden taskbar is set to hide by itself and reserves nothing.
+- **The pictures in the settings** (`shell/scenes.rs`) are functions of a phase, each on a small layer of its own (`surface::Stage`). They are painted again only while
+  one is pointed at or the bar has just changed, never with calm or reduced motion, and not at all once the settings are closed.
 - **It does not look for updates** (`update::OWN_BUILD`), because the next version of the original would take its place. `release::REPO` names this repository, so a release of the original would be refused too.
 - **It has a name of its own** (`NAME`) wherever the name is shown and in its folder, shortcut, startup and uninstall entries. The settings folder
   keeps the name of the original (`APP`), so both use the same settings and only one of them runs at a time.

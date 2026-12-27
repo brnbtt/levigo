@@ -1,5 +1,6 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
+use crate::scenes::{self, Look, Scene};
 use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
@@ -55,6 +56,97 @@ pub enum Place {
     Body(usize),
 }
 
+/// A picture in the settings and what moves in it.
+struct Stage {
+    at: Rect,
+    scene: Scene,
+    layer: Layer,
+    /// Of the bar as it is: where it glides from, where to, and since when.
+    from: Look,
+    to: Look,
+    turned: Instant,
+    /// Going round since then, until this time.
+    began: Instant,
+    until: Instant,
+    moving: bool,
+}
+/// Once round.
+const ROUND: Duration = Duration::from_millis(2600);
+const GLIDE: Duration = Duration::from_millis(420);
+/// Between two pictures. More would not be seen, and these are painted by the processor.
+const FRAME: Duration = Duration::from_millis(33);
+
+impl Stage {
+    fn new(cx: &Cx, host: &ContainerVisual, at: Rect, scene: Scene) -> Result<Stage> {
+        let layer = cx.gfx.layer()?;
+        let r = px(at, cx.scale);
+        layer.visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+        host.Children()?.InsertAtTop(&layer.visual)?;
+        let look = Look::of(cx.st, &cx.gfx.shared, cx.ctx);
+        let now = Instant::now();
+        let s = Stage { at, scene, layer, from: look, to: look, turned: now - GLIDE, began: now, until: now, moving: false };
+        s.paint(cx, 0.0, &look)?;
+        Ok(s)
+    }
+    fn paint(&self, cx: &Cx, phase: f32, look: &Look) -> Result<()> {
+        self.layer.paint(self.at.w, self.at.h, cx.scale, |p| scenes::draw(p, cx.st, self.scene, phase, look, cx.ctx))
+    }
+    /// The next picture, if there is one, and when to come again. `shown`: somebody points at it.
+    fn play(&mut self, cx: &Cx, now: Instant, shown: bool) -> Result<Option<Instant>> {
+        // Whoever wants it calm gets pictures that stand still.
+        let still = cx.motion.reduced || cx.motion.style == smooth_motion::Style::Calm;
+        if self.scene.live() {
+            let look = Look::of(cx.st, &cx.gfx.shared, cx.ctx);
+            let t = |s: &Stage| now.duration_since(s.turned).as_secs_f32() / GLIDE.as_secs_f32();
+            if look != self.to {
+                self.from = self.from.towards(&self.to, t(self));
+                (self.to, self.turned, self.moving) = (look, if still { now - GLIDE } else { now }, true);
+            }
+            if !self.moving {
+                return Ok(None);
+            }
+            let t = t(self);
+            self.moving = t < 1.0;
+            self.paint(cx, 0.0, &self.from.towards(&self.to, t))?;
+            return Ok(self.moving.then_some(now + FRAME));
+        }
+        if still {
+            return Ok(None);
+        }
+        if shown {
+            if !self.moving {
+                (self.began, self.moving) = (now, true);
+            }
+            // To the end of this round.
+            let rounds = now.duration_since(self.began).as_secs_f32() / ROUND.as_secs_f32();
+            self.until = self.began + ROUND.mul_f32(rounds.floor() + 1.0);
+        }
+        if !self.moving {
+            return Ok(None);
+        }
+        self.moving = now < self.until;
+        let phase = if self.moving { (now.duration_since(self.began).as_secs_f32() / ROUND.as_secs_f32()).fract() } else { 0.0 };
+        self.paint(cx, phase, &self.to)?;
+        Ok(self.moving.then_some(now + FRAME))
+    }
+}
+/// Match the stages with the pictures a view declared. A choice made changes none of them.
+fn stages(cx: &Cx, host: &ContainerVisual, have: &mut Vec<Stage>, want: &[(Rect, Scene)], again: bool) -> Result<()> {
+    if have.len() != want.len() || have.iter().zip(want).any(|(h, w)| (h.at, h.scene) != *w) {
+        for s in have.drain(..) {
+            host.Children()?.Remove(&s.layer.visual)?;
+        }
+        for (at, scene) in want {
+            have.push(Stage::new(cx, host, *at, *scene)?);
+        }
+    } else if again {
+        for s in have.iter().filter(|s| !s.moving) {
+            s.paint(cx, 0.0, &s.to)?;
+        }
+    }
+    Ok(())
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
@@ -65,6 +157,7 @@ struct Body {
     focus: Option<Frame>,
     caret: Option<Caret>,
     thumb: SpriteVisual,
+    stages: Vec<Stage>,
     area: Rect,
     total: f32,
     scroll: f32,
@@ -89,7 +182,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, stages: vec![], area, total, scroll: 0.0, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -132,6 +225,7 @@ impl Body {
                 kids.InsertAtBottom(&l.visual)?;
             }
         }
+        stages(cx, &self.scroller, &mut self.stages, &self.out.scenes, again)?;
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -250,6 +344,9 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
+    stages: Vec<Stage>,
+    /// What the pointer is on.
+    pointed: Option<Place>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -279,6 +376,8 @@ impl Page {
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
+            stages: vec![],
+            pointed: None,
             gone: vec![],
             turned: false,
             held: None,
@@ -323,6 +422,7 @@ impl Page {
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
+        stages(cx, &self.root, &mut self.stages, &self.out.scenes, true)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -667,7 +767,32 @@ impl Page {
         })
     }
 
+    /// Let the pictures move that somebody points at, or that show what was just changed. Says when to come again.
+    pub fn play(&mut self, cx: &Cx, now: Instant) -> Option<Instant> {
+        let r = |p: Option<Place>| p.and_then(|p| self.spot(p)).map(|s| s.r);
+        let (chrome, body) = match self.pointed {
+            p @ Some(Place::Chrome(_)) => (r(p), None),
+            p => (None, r(p)),
+        };
+        let on = |s: &Stage, r: Option<Rect>| r.is_some_and(|r| r.contains(s.at.cx(), s.at.cy()));
+        let mut next: Option<Instant> = None;
+        let mut soon = |t: Result<Option<Instant>>| {
+            if let Ok(Some(t)) = t {
+                next = Some(next.map_or(t, |n| n.min(t)));
+            }
+        };
+        for s in &mut self.stages {
+            let shown = on(s, chrome);
+            soon(s.play(cx, now, shown));
+        }
+        for s in self.body.iter_mut().flat_map(|b| &mut b.stages) {
+            let shown = on(s, body);
+            soon(s.play(cx, now, shown));
+        }
+        next
+    }
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+        self.pointed = p;
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());

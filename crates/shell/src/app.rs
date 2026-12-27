@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Part, Seat, StartMenu, Theme};
+use smooth_core::config::{Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, StartMenu, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -18,6 +18,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
+use smooth_core::widgets::Kind;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
@@ -69,6 +70,9 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    /// The file of the island on the left, and the files on it.
+    Left,
+    Texts,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -229,6 +233,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// What is in the file of the island on the left.
+    pub left_text: String,
     quit: bool,
 }
 
@@ -326,9 +332,12 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            left_text: String::new(),
             quit: false,
         };
         a.tidy();
+        a.read_left();
+        util::watch_file(crate::left::path(), a.link.post(|()| Msg::Left));
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -438,6 +447,13 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            for s in &mut self.screens {
+                if let Some(t) = s.play(&self.st, self.motion, now) {
+                    next = Some(next.map_or(t, |n| n.min(t)));
+                }
+            }
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -489,8 +505,12 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Performance | Island::Network);
-        let on_bar = |p: &Part| matches!(p, Part::Memory | Part::Cpu | Part::Disk | Part::Network | Part::Gpu);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.left().iter().any(on_bar);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.left.widgets.iter().any(|w| w.kind.measured());
+        if bar && self.st.has(Kind::File) {
+            self.after(Tick::Texts, 5000);
+        } else {
+            self.cancel(Tick::Texts);
+        }
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -561,13 +581,12 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let left = self.st.cfg.bar.left();
-                let disk_bar = bar && left.contains(&Part::Disk);
+                let disk_bar = bar && self.st.has(Kind::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Performance) || disk_bar,
-                    disk_activity: disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    disk_activity: disk_bar && self.st.left.widgets.iter().any(|w| w.what == Some(DiskShows::Activity)),
                     perf: widget == Some(Island::Performance),
-                    gpu: bar && left.contains(&Part::Gpu),
+                    gpu: bar && self.st.has(Kind::Gpu),
                 };
                 let _ = self.to.stats.send(ask);
             }
@@ -669,7 +688,14 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.left().contains(&Part::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.has(Kind::Ai) { 60_000 } else { 600_000 });
+            }
+            Tick::Left => self.read_left(),
+            Tick::Texts => {
+                let paths: Vec<String> = self.st.left.widgets.iter().filter(|w| w.kind == Kind::File && !w.path.is_empty()).map(|w| w.path.clone()).collect();
+                if !paths.is_empty() {
+                    jobs::texts(&self.link, paths);
+                }
             }
             Tick::Update => {
                 if !crate::update::OWN_BUILD && self.st.cfg.general.updates && !self.st.update.busy() {
@@ -1127,6 +1153,14 @@ impl App {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            // An editor may write more than once.
+            Msg::Left => self.later(Tick::Left, 150),
+            Msg::Texts(v) => {
+                if st.texts != v {
+                    st.texts = v;
+                    self.dirty |= topic::STATS;
+                }
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -1743,6 +1777,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.st.picked = self.st.picked.filter(|_| self.shown.panel.as_ref().is_some_and(|p| p.what == What::Settings(Page::Left)));
                 self.st.startallback = os::startmenu::installed().then(os::startmenu::choice);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2185,8 +2220,11 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.left != now.bar.left || was.bar.disk != now.bar.disk {
-            self.later(Tick::Stats, 0);
+        if (was.bar.shadow, was.bar.rim) != (now.bar.shadow, now.bar.rim) {
+            self.after(Tick::Restyle, 25);
+        }
+        if was.bar.margin != now.bar.margin {
+            self.reserve();
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

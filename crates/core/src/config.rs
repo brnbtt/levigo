@@ -226,6 +226,12 @@ pub struct Bar {
     /// The islands on the left and the right stand at the sides of the screen.
     pub stick: bool,
     pub round: Round,
+    /// How dark the shadow of the islands is and how bright their outline: 0 for none, 1 as it was made, 2 for twice that.
+    pub shadow: f32,
+    pub rim: f32,
+    /// Between two islands, and between them and the edge of the screen.
+    pub gap: f32,
+    pub margin: f32,
 }
 
 /// How round the islands are, from 0 for corners to 1 for half circles.
@@ -235,10 +241,12 @@ pub struct Round {
     pub left: f32,
     pub middle: f32,
     pub right: f32,
+    /// The panels, menus excepted.
+    pub panels: f32,
 }
 impl Default for Round {
     fn default() -> Self {
-        Self { left: 1.0, middle: 1.0, right: 1.0 }
+        Self { left: 1.0, middle: 1.0, right: 1.0, panels: 1.0 }
     }
 }
 
@@ -261,24 +269,6 @@ impl Bar {
             self.order.iter().filter_map(of).chain([Part::Weather, Part::Media]).collect()
         })
     }
-    /// Put a part at the end, or take it away.
-    pub fn toggle_part(&mut self, p: Part) {
-        let mut v = self.left();
-        if v.contains(&p) {
-            v.retain(|x| *x != p);
-        } else {
-            v.push(p);
-        }
-        self.left = Some(v);
-    }
-    pub fn move_part(&mut self, p: Part, by: isize) {
-        let mut v = self.left();
-        if let Some(i) = v.iter().position(|x| *x == p) {
-            let to = (i as isize + by).clamp(0, v.len() as isize - 1) as usize;
-            crate::layout::move_item(&mut v, i, to);
-        }
-        self.left = Some(v);
-    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -295,6 +285,8 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const GAP_MAX: f32 = 40.0;
+    pub const MARGIN_MAX: f32 = 24.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -431,6 +423,10 @@ impl Default for Bar {
             gpu: String::new(),
             stick: false,
             round: Round::default(),
+            shadow: 1.0,
+            rim: 1.0,
+            gap: 8.0,
+            margin: 8.0,
         }
     }
 }
@@ -563,8 +559,11 @@ impl Config {
             let mut seen = std::collections::HashSet::new();
             v.retain(|p| seen.insert(*p as u8));
         }
-        for r in [&mut self.bar.round.left, &mut self.bar.round.middle, &mut self.bar.round.right] {
+        for r in [&mut self.bar.round.left, &mut self.bar.round.middle, &mut self.bar.round.right, &mut self.bar.round.panels] {
             *r = if r.is_finite() { r.clamp(0.0, 1.0) } else { 1.0 };
+        }
+        for (v, most, usual) in [(&mut self.bar.shadow, 2.0, 1.0), (&mut self.bar.rim, 2.0, 1.0), (&mut self.bar.gap, Bar::GAP_MAX, 8.0), (&mut self.bar.margin, Bar::MARGIN_MAX, 8.0)] {
+            *v = if v.is_finite() { v.clamp(0.0, most) } else { usual };
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -636,17 +635,14 @@ mod tests {
         use Part::*;
         let mut c = Config::parse("[bar]\norder = [\"pill\", \"disk\", \"cpu\", \"memory\", \"apps\", \"tray\", \"status\"]");
         assert_eq!(c.bar.left(), [Disk, Cpu, Memory, Weather, Media]);
-        c.bar.toggle_part(Disk);
-        c.bar.toggle_part(Gpu);
-        c.bar.move_part(Gpu, -1);
-        c.bar.move_part(Cpu, -1);
-        assert_eq!(c.bar.left(), [Cpu, Memory, Weather, Gpu, Media]);
         c.bar.round.left = 0.25;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         // Nothing at all is a choice too, and one thing twice is not.
         assert_eq!(Config::parse("[bar]\nleft = []").bar.left(), []);
         let c = Config::parse("[bar]\nleft = [\"gpu\", \"gpu\"]\n[bar.round]\nleft = 7.0\n");
         assert_eq!((c.bar.left(), c.bar.round.left, c.bar.round.right), (vec![Gpu], 1.0, 1.0));
+        let c = Config::parse("[bar]\nshadow = -1.0\nrim = nan\ngap = 900.0\n");
+        assert_eq!((c.bar.shadow, c.bar.rim, c.bar.gap, c.bar.margin), (0.0, 1.0, Bar::GAP_MAX, 8.0));
     }
     #[test]
     fn choosing_a_start_menu() {

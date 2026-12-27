@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::badge::Badge;
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Config, Island, Part, Round};
+use smooth_core::config::{Config, Island, Round};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -18,16 +18,29 @@ use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::{Plan, Window};
+use smooth_core::widgets::{Kind, Widget};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// How far the list is scrolled, and the phase of the moving pictures.
+static SCROLL: AtomicU32 = AtomicU32::new(0);
+static PHASE: AtomicU32 = AtomicU32::new(0);
+/// The pictures of a page of settings.
+fn scenes(p: &mut Painter, st: &State, ctx: Ctx, list: &[(Rect, crate::scenes::Scene)]) {
+    let look = crate::scenes::Look::of(st, p.shared(), ctx);
+    for (r, s) in list {
+        p.inner(*r, |p| crate::scenes::draw(p, st, *s, PHASE.load(Relaxed) as f32 / 1000.0, &look, ctx));
+    }
+}
+
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [scroll=300] [phase=0.5]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -38,6 +51,8 @@ pub fn run(args: &[String]) -> Result<()> {
         smooth_core::i18n::set_language(args.iter().find(|a| smooth_core::i18n::find(a).is_some()).map_or("en", |a| a.as_str()));
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
+        SCROLL.store(val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0), Relaxed);
+        PHASE.store(val("phase").and_then(|s| s.parse::<f32>().ok()).map_or(0, |v| (v * 1000.0) as u32), Relaxed);
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
@@ -198,9 +213,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "tray-bar" | "tray-square" => {
                     if name == "tray-square" {
                         st.cfg.bar.stick = true;
-                        st.cfg.bar.round = Round { left: 0.35, middle: 0.0, right: 0.7 };
+                        st.cfg.bar.round = Round { left: 0.35, middle: 0.0, right: 0.7, ..Default::default() };
                     }
-                    st.cfg.bar.left = Some(vec![Part::Gpu, Part::Cpu, Part::Memory, Part::Weather, Part::Media]);
+                    st.left.widgets = [Kind::Gpu, Kind::Cpu, Kind::Memory, Kind::Weather, Kind::Media].map(Widget::new).into();
                     measure(st);
                     st.gpus = st.perf.take().map(|p| p.gpus).unwrap_or_default();
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
@@ -249,7 +264,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
-            Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("settings", p)) => {
+                if p == "left" {
+                    measure(st);
+                    st.gpus = st.perf.take().map(|p| p.gpus).unwrap_or_default();
+                    let mut d = Widget::new(Kind::Clock);
+                    (d.zone, d.label) = (Some(9.0), "Tokyo".into());
+                    st.left.widgets = [Kind::Cpu, Kind::Gpu, Kind::Disk, Kind::Divider].map(Widget::new).into_iter().chain([d]).chain([Kind::Weather, Kind::Media].map(Widget::new)).collect();
+                    st.picked = Some(1);
+                }
+                What::Settings(page(p)?)
+            }
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -525,6 +550,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
+        scenes(p, st, ctx, &out.scenes);
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
@@ -542,10 +568,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            p.inner(rect(r.x, r.y - SCROLL.load(Relaxed) as f32, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
+                scenes(p, st, ctx, &o.scenes);
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
                 }
@@ -598,11 +625,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.left = Some(vec![Part::Wallpaper, Part::Github, Part::Cpu, Part::Memory, Part::Media, Part::Ai, Part::Disk]);
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    st.left.widgets = [Kind::Wallpaper, Kind::Github, Kind::Cpu, Kind::Memory, Kind::Media, Kind::Ai, Kind::Disk].map(Widget::new).into();
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
@@ -612,13 +639,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     };
     if let (None, Some(a)) = (&picture, accent) {
         st.accent = a;
-        st.cfg.bar.left = st.cfg.bar.left.take().map(|v| v.into_iter().filter(|p| *p != Part::Wallpaper).collect());
+        st.left.widgets.retain(|w| w.kind != Kind::Wallpaper);
     }
     if let Some(mut p) = picture {
         match accent {
             Some(a) => {
                 st.accent = a;
-                st.cfg.bar.left = st.cfg.bar.left.take().map(|v| v.into_iter().filter(|p| *p != Part::Wallpaper).collect());
+                st.left.widgets.retain(|w| w.kind != Kind::Wallpaper);
             }
             None => {
                 st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);

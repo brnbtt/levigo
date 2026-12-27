@@ -307,6 +307,29 @@ pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Hear when a file was written, without looking again and again: Windows says when something in its folder has.
+pub fn watch_file(path: PathBuf, post: crate::Post<()>) {
+    use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+    use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+    thread("file", move || unsafe {
+        let stamp = || path.metadata().ok().map(|m| (m.len(), m.modified().ok()));
+        let Some(dir) = path.parent() else { return };
+        let Ok(h) = FindFirstChangeNotificationW(&HSTRING::from(dir), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) else { return };
+        let mut last = stamp();
+        while WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
+            // Other files live there too.
+            let now = stamp();
+            if now != last {
+                last = now;
+                post(());
+            }
+            if FindNextChangeNotification(h).is_err() {
+                break;
+            }
+        }
+    });
+}
+
 /// Seconds since the last key press or mouse move.
 pub fn idle_seconds() -> u32 {
     unsafe {

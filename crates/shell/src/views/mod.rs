@@ -103,6 +103,8 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        // Its widgets are shown as they are on the bar.
+        What::Settings(Page::Left) => VIEW | EDIT | ICONS | STATS | WEATHER | LIMITS | GITHUB | CLOCK,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -176,7 +178,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
-        What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        What::Settings(_) => (settings::WIDTH.min(ctx.w - 24.0), settings::HEIGHT.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
 }
@@ -200,8 +202,8 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Menu(_) | What::Overflow => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
-        _ => 28.0,
+        What::Widget(_) | What::Weather | What::Windows(_) => 24.0 * round.panels,
+        _ => 28.0 * round.panels,
     }
 }
 
