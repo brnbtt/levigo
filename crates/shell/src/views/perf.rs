@@ -1,61 +1,23 @@
 //! The performance panel: the page of Task Manager with that name, in our glass.
 use super::bar::{percent, speed};
+use crate::history::KEPT;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::perf::{Detail, Drive, Gpu, Link};
-use std::collections::{HashMap, VecDeque};
 
 const SIZE: (f32, f32) = (900.0, 580.0);
 const PAD: f32 = 20.0;
 const NAV: f32 = 252.0;
 const ROW: f32 = 66.0;
-/// A minute, one reading each second.
-pub const KEPT: usize = 60;
 /// A quiet network or drive should not look busy.
 const LEAST_NET: f32 = 12_500.0;
 const LEAST_DISK: f32 = 102_400.0;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
     (SIZE.0.min(ctx.w - 24.0), SIZE.1.min(ctx.h - 90.0))
-}
-
-/// Remember one reading.
-pub fn trace(all: &mut HashMap<String, VecDeque<f32>>, d: &Detail) {
-    let mut put = |k: String, v: f32| {
-        let t = all.entry(k).or_default();
-        t.push_back(v);
-        while t.len() > KEPT {
-            t.pop_front();
-        }
-    };
-    put("cpu".into(), d.cpu.load);
-    for (i, v) in d.cpu.each.iter().enumerate() {
-        put(format!("cpu:{i}"), *v);
-    }
-    put("memory".into(), d.memory.used as f32 / d.memory.total.max(1) as f32);
-    for x in &d.drives {
-        put(format!("disk:{}", x.number), x.busy);
-        put(format!("disk:{}:read", x.number), x.read as f32);
-        put(format!("disk:{}:write", x.number), x.write as f32);
-    }
-    if let Some(n) = &d.net {
-        put("net:down".into(), n.down as f32);
-        put("net:up".into(), n.up as f32);
-    }
-    for (i, g) in d.gpus.iter().enumerate() {
-        put(format!("gpu:{i}"), g.load.unwrap_or(0.0));
-        for (what, v) in &g.engines {
-            put(format!("gpu:{i}:{what}"), *v);
-        }
-        for (k, used, of) in [("dedicated", g.dedicated_used, g.dedicated), ("shared", g.shared_used, g.shared)] {
-            if let Some(u) = used {
-                put(format!("gpu:{i}:{k}"), u as f32 / of.max(1) as f32);
-            }
-        }
-    }
 }
 
 /// `9.8 Mbps`, from bytes per second.
@@ -78,6 +40,10 @@ fn degrees(t: f32) -> String {
 /// `2:06:53:58`: days, hours, minutes, seconds.
 fn uptime(s: u64) -> String {
     format!("{}:{:02}:{:02}:{:02}", s / 86400, s / 3600 % 24, s / 60 % 60, s % 60)
+}
+/// Without the maker, which says less than the end of the name and takes its place.
+fn model(name: &str) -> String {
+    ["(R)", "(TM)"].iter().fold(name.to_string(), |s, x| s.replace(x, "")).trim_start_matches("NVIDIA ").trim_start_matches("AMD ").to_string()
 }
 fn disk_name(d: &Drive) -> String {
     format!("{} {} ({})", tr("Disk"), d.number, d.letters)
@@ -111,7 +77,7 @@ fn items(d: &Detail) -> Vec<Item> {
     }
     for (i, g) in d.gpus.iter().enumerate() {
         let now = [g.load.map(percent), g.temperature.map(|t| format!("({})", degrees(t)))].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        v.push(item(Perf::Gpu(i), &format!("GPU {i}"), g.name.clone(), now, &format!("gpu:{i}"), share));
+        v.push(item(Perf::Gpu(i), &format!("GPU {i}"), model(&g.name), now, &format!("gpu:{i}"), share));
     }
     v
 }
@@ -121,7 +87,25 @@ fn peak(st: &State, keys: &[&str], least: f32) -> f32 {
     if least == 0.0 {
         return 1.0;
     }
-    keys.iter().filter_map(|k| st.traces.get(*k)).flatten().copied().fold(least, f32::max)
+    round_up(keys.iter().filter_map(|k| st.traces.get(*k)).flatten().copied().fold(0.0, f32::max), least)
+}
+/// The end of a scale, no less than `least`: 1, 2 or 5 and zeros, of a unit people know. So a line has room above it, and the scale stays while the
+/// peak moves a little.
+fn round_up(v: f32, least: f32) -> f32 {
+    // Bits go by thousands, bytes by 1024.
+    let (unit, kilo) = if least == LEAST_NET { (125.0, 1000.0) } else { (1024.0, 1024.0f32) };
+    (0..4).flat_map(|n| [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0].map(|x| x * unit * kilo.powi(n))).find(|top| *top >= least && *top >= v).unwrap_or(v.max(least))
+}
+/// The parts of a line that were measured: where each begins, and its values.
+fn parts(t: impl Iterator<Item = f32>) -> Vec<(usize, Vec<f32>)> {
+    let mut out: Vec<(usize, Vec<f32>)> = vec![];
+    for (i, v) in t.enumerate().filter(|x| !x.1.is_nan()) {
+        match out.last_mut() {
+            Some((from, p)) if *from + p.len() == i => p.push(v),
+            _ => out.push((i, vec![v])),
+        }
+    }
+    out
 }
 /// Lines over the last minute, the newest reading at the right edge. Before the first one there is nothing.
 fn graph(ui: &mut Ui, r: Rect, keys: &[(&str, Color)], top: f32, cells: (usize, usize)) {
@@ -137,17 +121,34 @@ fn graph(ui: &mut Ui, r: Rect, keys: &[(&str, Color)], top: f32, cells: (usize, 
     let a = r.inset(1.0, 2.0);
     for (n, (k, col)) in keys.iter().enumerate() {
         let Some(t) = ui.st.traces.get(*k) else { continue };
-        let v: Vec<f32> = t.iter().map(|v| v / top).collect();
-        let w = a.w * (v.len().max(1) - 1) as f32 / (KEPT - 1) as f32;
-        ui.p.chart(rect(a.right() - w, a.y, w, a.h), &v, if r.h > 90.0 { 1.8 } else { 1.3 }, *col, n == 0);
+        let step = a.w / (KEPT - 1) as f32;
+        for (from, v) in parts(t.iter().map(|v| v / top)) {
+            let x = a.right() - (t.len() - 1 - from) as f32 * step;
+            if let [v] = v[..] {
+                ui.p.circle(x, a.bottom() - v.clamp(0.0, 1.0) * a.h, 1.0, *col);
+                continue;
+            }
+            ui.p.plot(rect(x, a.y, (v.len() - 1) as f32 * step, a.h), &v, if r.h > 90.0 { 1.8 } else { 1.3 }, *col, n == 0);
+        }
     }
     ui.p.stroke(r, q, 1.0, c.line);
 }
 fn caption(ui: &Ui, a: &mut Rect, left: &str, right: &str) {
     let r = a.cut_top(20.0);
     let w = ui.p.measure(right, 11.5, 400) + 4.0;
-    ui.right(right, rect(r.right() - w, r.y, w, r.h), 11.5, 400, ui.c.faint);
+    ui.right(right, rect(r.right() - w, r.y, w, r.h), 11.5, 400, ui.c.dim);
     ui.text(left, rect(r.x, r.y, r.w - w - 6.0, r.h), 11.5, 400, ui.c.dim);
+}
+
+/// Which line is which, after the words of a caption.
+fn legend(ui: &Ui, r: Rect, after: &str, all: &[(&str, Color)]) {
+    let mut x = r.x + ui.p.measure(after, 11.5, 400) + 16.0;
+    for (name, col) in all {
+        ui.p.circle(x + 3.0, r.y + 10.0, 3.0, *col);
+        let w = ui.p.measure(name, 11.5, 400) + 2.0;
+        ui.text(name, rect(x + 11.0, r.y, w, 20.0), 11.5, 400, ui.c.dim);
+        x += w + 25.0;
+    }
 }
 
 /// The one that is chosen, unless it has been taken out.
@@ -342,6 +343,7 @@ fn disk(ui: &mut Ui, mut a: Rect, x: &Drive) {
     a.cut_top(8.0);
     let (read, write) = (format!("disk:{}:read", x.number), format!("disk:{}:write", x.number));
     let top = peak(st, &[&read, &write], LEAST_DISK);
+    legend(ui, a, tr("Read and written over 60 seconds"), &[(tr("Reads"), c.accent), (tr("Writes"), c.good)]);
     caption(ui, &mut a, tr("Read and written over 60 seconds"), &speed(top as f64));
     let g = a.cut_top(room * 0.4 - 14.0);
     graph(ui, g, &[(&read, c.accent), (&write, c.good)], top, (6, 2));
@@ -365,6 +367,7 @@ fn net(ui: &mut Ui, mut a: Rect, x: &Link) {
     let c = ui.c;
     heading(ui, &mut a, if x.wireless { "Wi-Fi" } else { "Ethernet" }, &x.adapter);
     let top = peak(ui.st, &["net:down", "net:up"], LEAST_NET);
+    legend(ui, a, tr("Throughput over 60 seconds"), &[(tr("Receives"), c.accent), (tr("Sends"), c.good)]);
     caption(ui, &mut a, tr("Throughput over 60 seconds"), &bits(top as f64));
     let g = a.cut_top(a.h - 140.0);
     graph(ui, g, &[("net:down", c.accent), ("net:up", c.good)], top, (6, 4));
@@ -392,9 +395,9 @@ fn gpu(ui: &mut Ui, mut a: Rect, i: usize, x: &Gpu) {
     if four.is_empty() {
         ui.center(tr("Windows does not measure this one"), area, 13.0, 400, c.faint);
     }
-    for (k, name, _, of) in &memory {
+    for (k, name, used, of) in &memory {
         let mut r = a.cut_top(66.0);
-        caption(ui, &mut r, name, &bytes(*of));
+        caption(ui, &mut r, name, &format!("{} / {}", bytes(used.unwrap_or(0)), bytes(*of)));
         graph(ui, rect(r.x, r.y, r.w, r.h - 6.0), &[(&format!("gpu:{i}:{k}"), c.accent)], 1.0, (6, 2));
     }
     let of = |used: Option<u64>, all: u64| used.map(|u| format!("{} / {}", bytes(u), bytes(all)));
@@ -413,13 +416,21 @@ mod tests {
         d
     }
     #[test]
-    fn the_last_minute_is_kept() {
-        let mut all = HashMap::new();
-        for _ in 0..KEPT + 5 {
-            trace(&mut all, &detail());
-        }
-        assert_eq!((all["cpu:1"].len(), all["gpu:1"].back()), (KEPT, Some(&0.5)));
-        assert!(!all.contains_key("net:down") && !all.contains_key("gpu:0:dedicated"), "what cannot be read has no line");
+    fn a_scale_has_round_ends() {
+        let net = |mbps: f32| bits(round_up(mbps * 125_000.0, LEAST_NET) as f64);
+        assert_eq!([net(0.0), net(0.09), net(0.4), net(60.3), net(940.0), net(1000.1)], ["100 Kbps", "100 Kbps", "500 Kbps", "100 Mbps", "1 Gbps", "2 Gbps"]);
+        let disk = |mb: f32| bytes(round_up(mb * 1024.0 * 1024.0, LEAST_DISK) as u64);
+        assert_eq!([disk(0.0), disk(0.7), disk(1.2), disk(7.0), disk(600.0), disk(3500.0)], ["100 KB", "1.0 MB", "2.0 MB", "10.0 MB", "1.0 GB", "5.0 GB"]);
+    }
+    #[test]
+    fn a_line_is_not_drawn_across_a_gap() {
+        let n = f32::NAN;
+        assert_eq!(parts([n, 1.0, 2.0, n, n, 3.0].into_iter()), [(1, vec![1.0, 2.0]), (5, vec![3.0])]);
+        assert!(parts([n, n].into_iter()).is_empty());
+    }
+    #[test]
+    fn names_of_cards_are_short() {
+        assert_eq!([model("NVIDIA Example 10"), model("AMD Example(TM) 20"), model("Maker(R) Built-in")], ["Example 10", "Example 20", "Maker Built-in"]);
     }
     #[test]
     fn a_temperature_is_only_shown_where_there_is_one() {

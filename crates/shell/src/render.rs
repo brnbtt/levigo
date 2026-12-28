@@ -417,7 +417,8 @@ fn measure(st: &mut State) {
             },
         ],
     };
-    for i in 0..45 {
+    let (mut kept, start) = (crate::history::History::default(), Instant::now());
+    for i in 0..60 {
         let wave = |k: f32| (0.5 + 0.5 * (i as f32 * k).sin()) * 0.6;
         d.cpu.each = (0..32).map(|n| wave(0.2 + n as f32 * 0.07) * if n % 3 == 0 { 1.2 } else { 0.4 }).collect();
         d.cpu.load = d.cpu.each.iter().sum::<f32>() / 32.0;
@@ -430,9 +431,9 @@ fn measure(st: &mut State) {
             g.engines = engines(wave(0.3) * k, 0.1 * k);
             g.load = g.engines.iter().map(|e| e.1).reduce(f32::max);
         }
-        views::perf::trace(&mut st.traces, &d);
+        kept.add(d.clone(), start + Duration::from_secs(i));
     }
-    st.perf = Some(Box::new(d));
+    (st.perf, st.traces) = (kept.now, kept.traces);
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

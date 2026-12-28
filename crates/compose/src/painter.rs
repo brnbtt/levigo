@@ -316,6 +316,13 @@ impl<'a> Painter<'a> {
     }
     /// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
+        self.graph(a, values, width, col, fill, true)
+    }
+    /// The same from point to point: with many of them curves would look like stairs.
+    pub fn plot(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
+        self.graph(a, values, width, col, fill, false)
+    }
+    fn graph(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool, curved: bool) {
         if values.len() < 2 {
             return;
         }
@@ -324,6 +331,10 @@ impl<'a> Painter<'a> {
         let curve = |s: &ID2D1GeometrySink| unsafe {
             for i in 1..values.len() {
                 let (p0, p1) = (p(i - 1), p(i));
+                if !curved {
+                    s.AddLine(v2(p1.0, p1.1));
+                    continue;
+                }
                 let mx = (p0.0 + p1.0) / 2.0;
                 s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(mx, p0.1), point2: v2(mx, p1.1), point3: v2(p1.0, p1.1) });
             }

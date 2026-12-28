@@ -510,7 +510,7 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
-    /// Only while the performance panel is open, with the last minute of each of its lines.
+    /// Only while the performance panel is open, with the last minute of each of its lines: see `history`.
     pub perf: Option<Box<os::perf::Detail>>,
     pub traces: HashMap<String, VecDeque<f32>>,
     pub chosen: Perf,

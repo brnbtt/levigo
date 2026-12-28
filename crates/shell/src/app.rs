@@ -1,5 +1,6 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
+use crate::history::{self, History};
 use crate::icons::FACE;
 use crate::install::named;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
@@ -29,6 +30,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
@@ -169,6 +171,8 @@ pub struct App {
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
+    /// What the thread `stats` has measured in the last minute.
+    pub history: Arc<Mutex<History>>,
     pub screens: Vec<Overlay>,
     /// For the pictures in the settings.
     frames: os::frames::Frames,
@@ -287,6 +291,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.startallback = os::startmenu::installed().then(os::startmenu::choice);
         st.autostart = crate::install::autostart();
+        let (stats, history) = jobs::stats(&link);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -294,7 +299,7 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
-            stats: jobs::stats(&link),
+            stats,
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
@@ -308,6 +313,7 @@ impl App {
             rx,
             host,
             to,
+            history,
             screens: vec![],
             frames: os::frames::Frames::new(link_frames),
             frame: false,
@@ -1132,11 +1138,10 @@ impl App {
                     self.dirty |= topic::STATS;
                 }
             }
-            Msg::Perf(d) => {
+            Msg::Perf => {
                 // The last one may arrive after the panel is gone.
                 if self.panel() == Some(&What::Widget(Island::Performance)) {
-                    crate::views::perf::trace(&mut self.st.traces, &d);
-                    self.st.perf = Some(d);
+                    self.recall();
                     self.dirty |= topic::STATS;
                 }
             }
@@ -2000,7 +2005,9 @@ impl App {
                 self.screen_time();
             }
             What::Widget(Island::Performance | Island::Network) => {
-                (self.st.perf, self.st.traces) = (None, HashMap::new());
+                if *w == What::Widget(Island::Performance) {
+                    self.recall();
+                }
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
@@ -2015,6 +2022,11 @@ impl App {
             }
             _ => {}
         }
+    }
+    /// The last minute, for the performance panel.
+    fn recall(&mut self) {
+        let h = history::lock(&self.history).clone();
+        (self.st.perf, self.st.traces) = (h.now, h.traces);
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
@@ -2034,7 +2046,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         if p.what == What::Widget(Island::Performance) {
             (self.st.perf, self.st.traces) = (None, HashMap::new());
-            // Whoever measures lets go of the counters with the next look.
+            // Whoever measures stops telling with the next look.
             self.later(Tick::Stats, 0);
         }
         self.focus = None;

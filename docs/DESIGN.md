@@ -18,10 +18,11 @@ This is levigo, a personal version of [Smooth](https://github.com/fursonek/smoot
 - **A window preview has the shape of its window**, so nothing is left around the picture.
 - **The menu of the volume icon is that of Windows** (`tray::volume_menu`). Explorer's icon says nothing about its message, so its window is found by its
   class, which is named after an address in `SndVolSSO.dll`, and the message is a number read from that file. If it is not found, the sound settings open.
-- **The performance panel** (`platform/perf.rs`, `views/perf.rs`) reads the counters of Windows once a second while it is open and lets go of them when it
-  closes. The temperature of a graphics card comes from the display driver through `D3DKMTQueryAdapterInfo`. What cannot be read is left out.
+- **The performance panel** (`platform/perf.rs`, `shell/history.rs`, `views/perf.rs`). The thread `stats` reads the counters of Windows once a second all the time and keeps the last minute, so the panel
+  opens with every line filled in. A reading costs about a millisecond of processor time, and the interface hears of it only while the panel is open. The graphics card on the bar comes from the same readings.
+  Seconds nobody measured (sleep, a stall) are missing in the lines rather than bridged.
 - **App icons say what waits there** (`State::mark`). Four sources, the first that applies: the overlay icon the program has set, the badge a packaged app gave to
-  Windows, notifications since the app was last in front, a window that flashes. Overlay icons and progress arrive through `platform/tasklist.rs`: programs find
+  Windows, notifications since the app was last in front, a window that flashes. Overlay icons and progress arrive through `platform/tasklist.rs`, which understands progress as Explorer does (nothing at 0 %): programs find
   the window for them by the property `TaskbandHWND` of the first `Shell_TrayWnd`, which is ours, and the messages are passed on to Explorer. Badges are read from
   the list of notifications Windows keeps. Overlay icons set before this program started are not known until the program sets them again.
 - **Between the islands there is nothing.** The input window is cut to the islands, so the mouse always reached what is behind. What kept windows away is the strip

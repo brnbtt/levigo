@@ -1,4 +1,5 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::history::{self, History};
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
@@ -14,7 +15,7 @@ use smooth_platform::Post;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -37,7 +38,8 @@ pub enum Msg {
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats),
-    Perf(Box<os::perf::Detail>),
+    /// There is one more second in the history.
+    Perf,
     Gpus(Vec<os::perf::Gpu>),
     Sensors(Vec<smooth_core::sensors::Reading>),
     Copied(Copied),
@@ -229,42 +231,68 @@ pub struct StatsAsk {
 }
 
 /// Measures the computer when asked.
-pub fn stats(link: &Link) -> Sender<StatsAsk> {
+pub fn stats(link: &Link) -> (Sender<StatsAsk>, Arc<Mutex<History>>) {
+    const SECOND: Duration = Duration::from_secs(1);
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
+    let history = Arc::<Mutex<History>>::default();
+    let kept = history.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
-        let mut perf = None;
-        let mut gpu = None;
+        let mut perf: Option<os::perf::Sampler> = None;
         let mut sensors = os::sensors::Sensors::default();
-        while let Ok(mut ask) = rx.recv() {
-            while let Ok(next) = rx.try_recv() {
-                ask = next;
+        let (mut watched, mut last) = (false, Instant::now());
+        // The minute before now is kept whether anybody looks or not. Only somebody who looks is told.
+        let mut next = Instant::now();
+        loop {
+            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(mut ask) => {
+                    while let Ok(next) = rx.try_recv() {
+                        ask = next;
+                    }
+                    watched = ask.perf;
+                    link.send(Msg::Stats(s.sample(ask.disks, ask.disk_activity)));
+                    if ask.sensors {
+                        link.send(Msg::Sensors(sensors.read()));
+                    }
+                    if ask.gpu {
+                        let gpus = history::lock(&kept).now.as_ref().map(|d| d.gpus.clone());
+                        gpus.into_iter().for_each(|g| link.send(Msg::Gpus(g)));
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
-            link.send(Msg::Stats(now));
-            if ask.sensors {
-                link.send(Msg::Sensors(sensors.read()));
+            let now = Instant::now();
+            if now < next {
+                continue;
             }
-            if ask.gpu {
-                link.send(Msg::Gpus(gpu.get_or_insert_with(os::perf::GpuMeter::default).sample()));
-            } else {
-                gpu = None;
+            // While somebody is signing in others need the time more, and Windows does not know the graphics cards yet.
+            if os::signin::ahead() {
+                next = now + Duration::from_millis(500);
+                continue;
             }
-            if ask.perf {
-                let p = perf.get_or_insert_with(|| {
-                    let p = os::perf::Sampler::new();
-                    // What is counted needs some time between the first two looks.
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    p
-                });
-                link.send(Msg::Perf(Box::new(p.sample())));
-            } else {
-                perf = None;
+            let late = now - last > SECOND * 3;
+            last = now;
+            next = if late || now - next > SECOND / 2 { now + SECOND } else { next + SECOND };
+            match &mut perf {
+                Some(p) if !late => {
+                    let d = p.sample();
+                    history::lock(&kept).add(d, now);
+                    if watched {
+                        link.send(Msg::Perf);
+                    }
+                }
+                // What is counted needs some time between the first two looks.
+                Some(p) => p.restart(),
+                None => {
+                    perf = Some(os::perf::Sampler::new());
+                    next = Instant::now() + Duration::from_millis(250);
+                }
             }
         }
     });
-    tx
+    (tx, history)
 }
 
 static APPS: AtomicU64 = AtomicU64::new(0);

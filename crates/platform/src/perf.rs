@@ -1,10 +1,10 @@
-//! What Task Manager shows on its Performance page. Read only while that panel is open: a `Sampler` holds the
-//! counters of Windows open, and dropping it lets go of them. What cannot be read is `None`, never a guess.
+//! What Task Manager shows on its Performance page. A `Sampler` holds the counters of Windows open and is asked once a second for as
+//! long as the program runs; one look takes about a millisecond. What cannot be read is `None`, never a guess.
 use crate::stats::{ask, busy, drive, fixed};
 use crate::util::text;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dxgi::*;
@@ -122,13 +122,19 @@ struct Work {
 }
 
 pub struct Sampler {
-    /// What does not change while the panel is open.
+    /// What does not change.
     cpu: Cpu,
     modules: Option<Modules>,
     reserved: Option<u64>,
     gpus: Vec<(LUID, Gpu)>,
+    /// Tells when there are other graphics cards or drivers.
+    factory: Option<IDXGIFactory1>,
     drives: Vec<Drive>,
     counters: Option<Counters>,
+    opened: Instant,
+    looked: Instant,
+    /// Of which interface, since when, and what they are.
+    addresses: Option<(u32, Instant, Addresses)>,
     each: Vec<(i64, i64)>,
     work: HashMap<u32, Work>,
     traffic: Option<(u32, u64, u64, Instant)>,
@@ -145,9 +151,13 @@ impl Sampler {
             cpu: processor(),
             modules: firmware().and_then(|b| modules(&b)),
             reserved: None,
-            gpus: adapters(),
-            drives: drives(),
-            counters: Counters::open(true),
+            gpus: vec![],
+            factory: None,
+            drives: vec![],
+            counters: None,
+            opened: Instant::now(),
+            looked: Instant::now(),
+            addresses: None,
             each: processor_times(),
             work: HashMap::new(),
             traffic: None,
@@ -156,14 +166,48 @@ impl Sampler {
         if unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) }.is_ok() {
             s.reserved = (kb * 1024).checked_sub(memory_status().ullTotalPhys);
         }
-        for d in &s.drives {
-            s.work.extend(work(d.number).map(|w| (d.number, w)));
-        }
+        s.graphics_again();
+        s.drives_again(lettered());
         s.traffic = interface().map(|r| (r.InterfaceIndex, r.InOctets, r.OutOctets, Instant::now()));
         s
     }
 
+    /// Right after signing in Windows does not know the cards yet, or not what they do, and what was opened then never learns of it.
+    fn graphics_again(&mut self) {
+        self.factory = unsafe { CreateDXGIFactory1() }.ok();
+        (self.gpus, self.counters, self.opened) = (adapters(), Counters::open(), Instant::now());
+    }
+    fn drives_again(&mut self, all: BTreeMap<u32, String>) {
+        self.drives = drives(all);
+        self.work = self.drives.iter().filter_map(|d| Some((d.number, work(d.number)?))).collect();
+    }
+    /// Things are plugged in and out.
+    fn look_around(&mut self) {
+        if self.looked.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        self.looked = Instant::now();
+        let blind = self.gpus.is_empty() || self.counters.as_ref().is_none_or(|c| c.read().engines.is_none_or(|e| e.is_empty()));
+        if blind || self.factory.as_ref().is_none_or(|f| !unsafe { f.IsCurrent() }.as_bool()) {
+            self.graphics_again();
+        }
+        let now = lettered();
+        if !now.iter().map(|(n, l)| (*n, l.as_str())).eq(self.drives.iter().map(|d| (d.number, d.letters.as_str()))) {
+            self.drives_again(now);
+        }
+    }
+    /// Forget what was counted so far: after a pause the next look would tell the average of all of it.
+    pub fn restart(&mut self) {
+        if let Some(c) = &self.counters {
+            c.read();
+        }
+        self.each = processor_times();
+        self.work = self.drives.iter().filter_map(|d| Some((d.number, work(d.number)?))).collect();
+        self.traffic = interface().map(|r| (r.InterfaceIndex, r.InOctets, r.OutOctets, Instant::now()));
+    }
+
     pub fn sample(&mut self) -> Detail {
+        self.look_around();
         let counted = self.counters.as_ref().map(Counters::read).unwrap_or_default();
         Detail { cpu: self.processor(&counted), memory: self.memory(), drives: self.disks(), net: self.net(), gpus: graphics(&self.gpus, &counted) }
     }
@@ -220,7 +264,11 @@ impl Sampler {
         let now = Instant::now();
         let was = self.traffic.replace((r.InterfaceIndex, r.InOctets, r.OutOctets, now)).filter(|w| w.0 == r.InterfaceIndex);
         let per = |a: u64, b: u64, at: Instant| b.saturating_sub(a) as f64 / (now - at).as_secs_f64().max(0.001);
-        let (v4, v6) = addresses(r.InterfaceIndex);
+        // They hardly ever change, and take longer than everything else.
+        if self.addresses.as_ref().is_none_or(|a| a.0 != r.InterfaceIndex || a.1.elapsed().as_secs() >= 20) {
+            self.addresses = Some((r.InterfaceIndex, Instant::now(), addresses(r.InterfaceIndex)));
+        }
+        let (v4, v6) = self.addresses.as_ref().map(|a| a.2.clone()).unwrap_or_default();
         Some(Link {
             name: text(&r.Alias),
             adapter: text(&r.Description),
@@ -249,28 +297,6 @@ fn graphics(all: &[(LUID, Gpu)], counted: &Counted) -> Vec<Gpu> {
     };
     all.iter().map(fill).collect()
 }
-/// Only how busy the graphics cards are and how warm, for the bar.
-pub struct GpuMeter {
-    gpus: Vec<(LUID, Gpu)>,
-    counters: Option<Counters>,
-    opened: Instant,
-}
-impl Default for GpuMeter {
-    fn default() -> Self {
-        GpuMeter { gpus: adapters(), counters: Counters::open(false), opened: Instant::now() }
-    }
-}
-impl GpuMeter {
-    pub fn sample(&mut self) -> Vec<Gpu> {
-        let v = graphics(&self.gpus, &self.counters.as_ref().map(Counters::read).unwrap_or_default());
-        // Right after signing in Windows does not know the cards yet, or not what they do, and what was opened then never learns of it.
-        if v.iter().all(|g| g.load.is_none()) && self.opened.elapsed().as_secs() >= 4 {
-            *self = GpuMeter::default();
-        }
-        v
-    }
-}
-
 fn memory_status() -> MEMORYSTATUSEX {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     let _ = unsafe { GlobalMemoryStatusEx(&mut m) };
@@ -389,7 +415,8 @@ fn modules(raw: &[u8]) -> Option<Modules> {
 
 // Drives.
 
-fn drives() -> Vec<Drive> {
+/// The drives and the letters of each. This asks nothing of the drives themselves.
+fn lettered() -> BTreeMap<u32, String> {
     let mut all: BTreeMap<u32, String> = BTreeMap::new();
     for l in fixed() {
         if let Some(n) = drive(l) {
@@ -401,6 +428,9 @@ fn drives() -> Vec<Drive> {
             s.push(':');
         }
     }
+    all
+}
+fn drives(all: BTreeMap<u32, String>) -> Vec<Drive> {
     all.into_iter()
         .map(|(number, letters)| {
             let (model, kind) = described(number);
@@ -486,7 +516,8 @@ fn interface() -> Option<MIB_IF_ROW2> {
         GetIfEntry2(&mut row).is_ok().then_some(row)
     }
 }
-fn addresses(index: u32) -> (Option<String>, Option<String>) {
+type Addresses = (Option<String>, Option<String>);
+fn addresses(index: u32) -> Addresses {
     let (mut v4, mut v6) = (None, None);
     unsafe {
         let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
@@ -664,7 +695,7 @@ struct Counted {
     shared: Option<HashMap<u64, u64>>,
 }
 impl Counters {
-    fn open(all: bool) -> Option<Counters> {
+    fn open() -> Option<Counters> {
         unsafe {
             let mut query = PDH_HQUERY::default();
             if PdhOpenQueryW(None, 0, &mut query) != 0 {
@@ -676,10 +707,10 @@ impl Counters {
             };
             let c = Counters {
                 query,
-                speed: all.then_some(()).and_then(|_| add(w!(r"\Processor Information(_Total)\% Processor Performance"))),
+                speed: add(w!(r"\Processor Information(_Total)\% Processor Performance")),
                 engines: add(w!(r"\GPU Engine(*)\Utilization Percentage")),
-                dedicated: all.then_some(()).and_then(|_| add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage"))),
-                shared: all.then_some(()).and_then(|_| add(w!(r"\GPU Adapter Memory(*)\Shared Usage"))),
+                dedicated: add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
+                shared: add(w!(r"\GPU Adapter Memory(*)\Shared Usage")),
             };
             // Most of them need two looks.
             PdhCollectQueryData(query);
