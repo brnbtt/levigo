@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use windows::core::*;
 use windows::UI::Composition::*;
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::{Vector2, Vector3, Vector4};
 
 fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
@@ -124,7 +124,8 @@ pub struct Wave {
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
 }
-const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
+/// Where the height of each bar is in the properties. Four of them share one, so that a step takes two animations and not five.
+const BAR: [&str; 5] = ["four.X", "four.Y", "four.Z", "four.W", "last"];
 
 impl Wave {
     pub fn new(gfx: &Gfx, r: Rect, col: Color) -> Result<Wave> {
@@ -135,9 +136,10 @@ impl Wave {
         let props = c.CreatePropertySet()?;
         let step = r.w / BAR.len() as f32;
         let w = (step * 0.62).round().max(2.0);
+        props.InsertVector4(h!("four"), Vector4::default())?;
+        props.InsertScalar(h!("last"), 0.0)?;
         let mut shapes = vec![];
         for (i, n) in BAR.iter().enumerate() {
-            props.InsertScalar(n, 0.0)?;
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetCornerRadius(v2(w / 2.0, w / 2.0))?;
             let x = (i as f32 * step + (step - w) / 2.0).round();
@@ -162,13 +164,16 @@ impl Wave {
     /// Loudness of each bar, 0–1; it is reached in `time`.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
-        for (n, v) in BAR.iter().zip(levels) {
-            let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
-            a.SetDuration(span(time))?;
-            self.props.StartAnimation(n, &a)?;
-        }
-        Ok(())
+        let even = c.CreateLinearEasingFunction()?;
+        let [x, y, z, w, last] = levels.map(|v| v.clamp(0.0, 1.0));
+        let a = c.CreateVector4KeyFrameAnimation()?;
+        a.InsertKeyFrameWithEasingFunction(1.0, Vector4 { X: x, Y: y, Z: z, W: w }, &even)?;
+        a.SetDuration(span(time))?;
+        self.props.StartAnimation(h!("four"), &a)?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrameWithEasingFunction(1.0, last, &even)?;
+        a.SetDuration(span(time))?;
+        self.props.StartAnimation(h!("last"), &a)
     }
 }
 
