@@ -273,14 +273,18 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 
 impl App {
     pub fn new(run: Run) -> Result<App> {
+        use os::signin::step;
+        step("");
         let _ = std::fs::create_dir_all(util::data_dir());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
+        step("settings");
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
+        step("graphics");
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
@@ -288,9 +292,9 @@ impl App {
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
-        st.claude_ready = crate::install::claude_ready();
+        step("lists");
         st.startallback = os::startmenu::installed().then(os::startmenu::choice);
-        st.autostart = crate::install::autostart();
+        step("Start menu");
         let (stats, history) = jobs::stats(&link);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -303,6 +307,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        step("services");
         let link_frames = link.post(|()| Msg::Frame);
         let mut a = App {
             gfx,
@@ -377,14 +382,20 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        step("left island");
         a.look();
+        step("look");
         a.windows();
+        step("windows");
         a.build()?;
+        step("islands");
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        step("taskbar");
         if !run.trial && !run.hands_off {
-            os::signin::log("the bar is on the screen");
+            let slow = os::signin::slow_steps(Duration::from_millis(50));
+            os::signin::log(&format!("the bar is on the screen{}", if slow.is_empty() { slow } else { format!("; slow were: {slow}") }));
         }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
@@ -1509,7 +1520,10 @@ impl App {
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
-            taskbar::finish(Duration::from_millis(300));
+            // At sign-in there is no taskbar yet to wait for.
+            if !os::signin::ahead() {
+                taskbar::finish(Duration::from_millis(300));
+            }
             // Explorer would take a window of that name for a taskbar of its own, and not start as one.
             if os::signin::ahead() {
                 self.after(Tick::Explorer, 50);
@@ -2010,6 +2024,8 @@ impl App {
                 }
                 self.later(Tick::Stats, 0);
             }
+            // The service that knows takes its time while somebody is signing in, so it is only asked where it can be seen.
+            What::Welcome(_) => self.st.autostart = crate::install::autostart(),
             What::Settings(_) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {

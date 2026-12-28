@@ -5,6 +5,7 @@
 //! what it said before, so whatever happens to this program, the next sign-in without it begins with the usual taskbar.
 use crate::util::*;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -82,6 +83,20 @@ fn born_of(h: HWND) -> Option<u64> {
         let _ = CloseHandle(p);
         t
     }
+}
+
+static STEPS: Mutex<Vec<(&str, Instant)>> = Mutex::new(vec![]);
+/// A part of the start is done. What took long is written down when the bar is there.
+pub fn step(name: &'static str) {
+    if let Ok(mut s) = STEPS.lock() {
+        s.push((name, Instant::now()));
+    }
+}
+/// The steps that took this long or longer, and forget them all.
+pub fn slow_steps(least: Duration) -> String {
+    let s = STEPS.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
+    let took = s.windows(2).map(|w| (w[1].0, w[1].1 - w[0].1)).filter(|x| x.1 >= least);
+    took.map(|(n, t)| format!("{n} {} ms", t.as_millis())).collect::<Vec<_>>().join(", ")
 }
 
 /// When things happened, in a file that stays on this computer: the only way to know how a sign-in went is to look afterwards.
