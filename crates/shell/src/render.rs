@@ -94,8 +94,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             (st.active, st.attention) = (910, [930].into());
             st.badges = [(ids[1].clone(), Badge::Count(3)), (ids[2].clone(), Badge::Count(128)), (ids[4].clone(), Badge::Dot)].into();
-            st.progress.insert(950, (0.4, os::tasklist::State::Normal));
-            st.progress.insert(960, (0.7, os::tasklist::State::Error));
+            st.progress.entry(950).or_default().value(26000);
+            let p = st.progress.entry(960).or_default();
+            p.value(46000);
+            p.state(os::tasklist::State::Error);
             if let Some(p) = crate::icons::load(&ids[0], None) {
                 st.overlays.insert(920, Bitmap::new(p.w, p.h, p.bgra));
             }

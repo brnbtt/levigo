@@ -479,7 +479,7 @@ pub struct State {
     pub attention: HashSet<isize>,
     /// What programs put on their button: a small picture, and how far something has got. By window.
     pub overlays: HashMap<isize, Rc<Bitmap>>,
-    pub progress: HashMap<isize, (f32, os::tasklist::State)>,
+    pub progress: HashMap<isize, os::tasklist::Progress>,
     /// The badges of packaged apps.
     pub badges: HashMap<String, Badge>,
     /// When each app was last in front, and when this program started. What came later is news.
@@ -811,7 +811,7 @@ impl State {
     }
     /// How far the app has got with something, if it says so.
     pub fn progress(&self, t: &Task) -> Option<(f32, os::tasklist::State)> {
-        t.windows.iter().filter_map(|w| self.progress.get(w)).find(|p| p.1 != os::tasklist::State::None).copied()
+        os::tasklist::Progress::of(t.windows.iter().filter_map(|w| self.progress.get(w)).copied())
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {

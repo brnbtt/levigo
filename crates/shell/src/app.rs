@@ -2231,17 +2231,19 @@ impl App {
                 match s {
                     Signal::Overlay(h, Some(p)) => drop(self.st.overlays.insert(h, Bitmap::new(p.w, p.h, p.bgra.clone()))),
                     Signal::Overlay(h, None) => drop(self.st.overlays.remove(&h)),
-                    Signal::Progress(h, v) => {
+                    Signal::Progress(..) | Signal::State(..) => {
+                        let (Signal::Progress(h, _) | Signal::State(h, _)) = s else { return };
                         let p = self.st.progress.entry(h).or_default();
-                        // A percent at a time is all there is to see. Saying how far also means that something is going on.
-                        let v = (v * 100.0).round() / 100.0;
-                        let on = if p.1 == os::tasklist::State::None { os::tasklist::State::Normal } else { p.1 };
-                        if std::mem::replace(p, (v, on)) == (v, on) {
+                        let was = p.shown();
+                        match s {
+                            Signal::Progress(_, v) => p.value(v),
+                            Signal::State(_, s) => p.state(s),
+                            _ => {}
+                        }
+                        if p.shown() == was {
                             return;
                         }
                     }
-                    Signal::State(h, os::tasklist::State::None) => drop(self.st.progress.remove(&h)),
-                    Signal::State(h, s) => self.st.progress.entry(h).or_default().1 = s,
                 }
                 self.dirty |= topic::APPS;
             }
