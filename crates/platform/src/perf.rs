@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::core::*;
+use windows::Wdk::Graphics::Direct3D::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
@@ -126,12 +127,15 @@ pub struct Sampler {
     cpu: Cpu,
     modules: Option<Modules>,
     reserved: Option<u64>,
-    gpus: Vec<(LUID, Gpu)>,
+    gpus: Vec<Card>,
     /// Tells when there are other graphics cards or drivers.
     factory: Option<IDXGIFactory1>,
     drives: Vec<Drive>,
-    counters: Option<Counters>,
-    opened: Instant,
+    speed: Option<Counter>,
+    work_of_cards: Option<Counter>,
+    /// The last answer, and whether the next look may leave it at that.
+    engines: Option<Engines>,
+    rested: bool,
     looked: Instant,
     /// Of which interface, since when, and what they are.
     addresses: Option<(u32, Instant, Addresses)>,
@@ -154,8 +158,10 @@ impl Sampler {
             gpus: vec![],
             factory: None,
             drives: vec![],
-            counters: None,
-            opened: Instant::now(),
+            speed: Counter::open(SPEED),
+            work_of_cards: None,
+            engines: None,
+            rested: false,
             looked: Instant::now(),
             addresses: None,
             each: processor_times(),
@@ -172,10 +178,10 @@ impl Sampler {
         s
     }
 
-    /// Right after signing in Windows does not know the cards yet, or not what they do, and what was opened then never learns of it.
     fn graphics_again(&mut self) {
         self.factory = unsafe { CreateDXGIFactory1() }.ok();
-        (self.gpus, self.counters, self.opened) = (adapters(), Counters::open(), Instant::now());
+        self.gpus = adapters().into_iter().map(Card::new).collect();
+        (self.work_of_cards, self.engines, self.rested) = (Counter::open(ENGINES), None, true);
     }
     fn drives_again(&mut self, all: BTreeMap<u32, String>) {
         self.drives = drives(all);
@@ -187,7 +193,8 @@ impl Sampler {
             return;
         }
         self.looked = Instant::now();
-        let blind = self.gpus.is_empty() || self.counters.as_ref().is_none_or(|c| c.read().engines.is_none_or(|e| e.is_empty()));
+        // Right after signing in Windows does not know the cards yet, or not what they do, and what was opened then never learns of it.
+        let blind = self.gpus.is_empty() || self.engines.as_ref().is_none_or(|e| e.is_empty());
         if blind || self.factory.as_ref().is_none_or(|f| !unsafe { f.IsCurrent() }.as_bool()) {
             self.graphics_again();
         }
@@ -198,21 +205,27 @@ impl Sampler {
     }
     /// Forget what was counted so far: after a pause the next look would tell the average of all of it.
     pub fn restart(&mut self) {
-        if let Some(c) = &self.counters {
-            c.read();
+        for c in [&self.speed, &self.work_of_cards].into_iter().flatten() {
+            c.look();
         }
+        (self.engines, self.rested) = (None, true);
         self.each = processor_times();
         self.work = self.drives.iter().filter_map(|d| Some((d.number, work(d.number)?))).collect();
         self.traffic = interface().map(|r| (r.InterfaceIndex, r.InOctets, r.OutOctets, Instant::now()));
     }
 
-    pub fn sample(&mut self) -> Detail {
+    /// `close`: somebody is looking. Otherwise the engines of the graphics cards are asked every other time, and tell the average of both.
+    pub fn sample(&mut self, close: bool) -> Detail {
         self.look_around();
-        let counted = self.counters.as_ref().map(Counters::read).unwrap_or_default();
-        Detail { cpu: self.processor(&counted), memory: self.memory(), drives: self.disks(), net: self.net(), gpus: graphics(&self.gpus, &counted) }
+        let speed = self.speed.as_ref().and_then(|c| one(c.look()));
+        if close || self.rested {
+            self.engines = self.work_of_cards.as_ref().and_then(|c| engines(c.look()));
+        }
+        self.rested = !self.rested;
+        Detail { cpu: self.processor(speed), memory: self.memory(), drives: self.disks(), net: self.net(), gpus: self.gpus.iter().map(|g| g.sample(self.engines.as_ref())).collect() }
     }
 
-    fn processor(&mut self, counted: &Counted) -> Cpu {
+    fn processor(&mut self, speed: Option<f64>) -> Cpu {
         let now = processor_times();
         let each: Vec<f32> = if now.len() == self.each.len() { self.each.iter().zip(&now).map(|(a, b)| busy(*a, *b)).collect() } else { vec![0.0; now.len()] };
         self.each = now;
@@ -221,7 +234,7 @@ impl Sampler {
         Cpu {
             load: each.iter().sum::<f32>() / each.len().max(1) as f32,
             each,
-            mhz: self.cpu.base_mhz.zip(counted.speed).map(|(base, v)| (base as f64 * v / 100.0).round() as u32),
+            mhz: self.cpu.base_mhz.zip(speed).map(|(base, v)| (base as f64 * v / 100.0).round() as u32),
             processes: p.ProcessCount,
             threads: p.ThreadCount,
             handles: p.HandleCount,
@@ -283,19 +296,42 @@ impl Sampler {
     }
 }
 
-fn graphics(all: &[(LUID, Gpu)], counted: &Counted) -> Vec<Gpu> {
-    let fill = |(luid, g): &(LUID, Gpu)| {
-        let mut g = g.clone();
-        let id = number(*luid);
-        if let Some(engines) = &counted.engines {
-            (g.load, g.engines) = work_of(engines, id);
+/// A graphics card, and of each part of its memory whether it is that of the computer.
+struct Card {
+    luid: LUID,
+    gpu: Gpu,
+    shared: Vec<bool>,
+}
+impl Card {
+    fn new((luid, gpu): (LUID, Gpu)) -> Card {
+        let parts = statistics(luid, D3DKMT_QUERYSTATISTICS_ADAPTER, 0).map_or(0, |r| unsafe { r.AdapterInformation.NbSegments.min(64) });
+        let shared = (0..parts).map(|p| statistics(luid, D3DKMT_QUERYSTATISTICS_SEGMENT, p).is_some_and(|r| unsafe { r.SegmentInformation.Aperture } != 0)).collect();
+        Card { luid, gpu, shared }
+    }
+    fn sample(&self, engines: Option<&Engines>) -> Gpu {
+        let mut g = self.gpu.clone();
+        if let Some(e) = engines {
+            (g.load, g.engines) = work_of(e, number(self.luid));
         }
-        g.dedicated_used = counted.dedicated.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
-        g.shared_used = counted.shared.as_ref().map(|m| m.get(&id).copied().unwrap_or(0));
-        g.temperature = temperature(*luid);
+        if !self.shared.is_empty() {
+            let (mut own, mut shared) = (0, 0);
+            for (p, s) in self.shared.iter().enumerate() {
+                let used = statistics(self.luid, D3DKMT_QUERYSTATISTICS_SEGMENT, p as u32).map_or(0, |r| unsafe { r.SegmentInformation.BytesResident });
+                *if *s { &mut shared } else { &mut own } += used;
+            }
+            (g.dedicated_used, g.shared_used) = (Some(own), Some(shared));
+        }
+        g.temperature = temperature(self.luid);
         g
-    };
-    all.iter().map(fill).collect()
+    }
+}
+/// What the part of Windows that hands out memory of graphics cards has counted: at once, unlike the counters of Windows. For the engines it is
+/// the other way round, as the driver is asked for clocks and voltages with each of them.
+fn statistics(luid: LUID, what: D3DKMT_QUERYSTATISTICS_TYPE, of: u32) -> Option<D3DKMT_QUERYSTATISTICS_RESULT> {
+    let mut q = D3DKMT_QUERYSTATISTICS { Type: what, AdapterLuid: luid, ..Default::default() };
+    // In the same place for every type.
+    q.Anonymous.QueryNode.NodeId = of;
+    unsafe { D3DKMTQueryStatistics(&q) }.is_ok().then_some(q.QueryResult)
 }
 fn memory_status() -> MEMORYSTATUSEX {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
@@ -679,75 +715,44 @@ fn work_of(all: &Engines, id: u64) -> (Option<f32>, Vec<(String, f32)>) {
 
 // The counters of Windows.
 
-struct Counters {
+struct Counter {
     query: PDH_HQUERY,
-    speed: Option<PDH_HCOUNTER>,
-    engines: Option<PDH_HCOUNTER>,
-    dedicated: Option<PDH_HCOUNTER>,
-    shared: Option<PDH_HCOUNTER>,
+    counter: PDH_HCOUNTER,
 }
-#[derive(Default)]
-struct Counted {
-    /// Percent of the base speed.
-    speed: Option<f64>,
-    engines: Option<Engines>,
-    dedicated: Option<HashMap<u64, u64>>,
-    shared: Option<HashMap<u64, u64>>,
-}
-impl Counters {
-    fn open() -> Option<Counters> {
+/// Percent of the base speed of the processor.
+const SPEED: PCWSTR = w!(r"\Processor Information(_Total)\% Processor Performance");
+/// One for each engine of each program: the most expensive thing here, about half a millisecond.
+const ENGINES: PCWSTR = w!(r"\GPU Engine(*)\Utilization Percentage");
+impl Counter {
+    fn open(path: PCWSTR) -> Option<Counter> {
         unsafe {
-            let mut query = PDH_HQUERY::default();
-            if PdhOpenQueryW(None, 0, &mut query) != 0 {
+            let mut c = Counter { query: Default::default(), counter: Default::default() };
+            if PdhOpenQueryW(None, 0, &mut c.query) != 0 || PdhAddEnglishCounterW(c.query, path, 0, &mut c.counter) != 0 {
                 return None;
             }
-            let add = |path: PCWSTR| {
-                let mut c = PDH_HCOUNTER::default();
-                (PdhAddEnglishCounterW(query, path, 0, &mut c) == 0).then_some(c)
-            };
-            let c = Counters {
-                query,
-                speed: add(w!(r"\Processor Information(_Total)\% Processor Performance")),
-                engines: add(w!(r"\GPU Engine(*)\Utilization Percentage")),
-                dedicated: add(w!(r"\GPU Adapter Memory(*)\Dedicated Usage")),
-                shared: add(w!(r"\GPU Adapter Memory(*)\Shared Usage")),
-            };
             // Most of them need two looks.
-            PdhCollectQueryData(query);
+            PdhCollectQueryData(c.query);
             Some(c)
         }
     }
-    fn read(&self) -> Counted {
+    fn look(&self) -> PDH_HCOUNTER {
         unsafe { PdhCollectQueryData(self.query) };
-        let mut out = Counted { speed: self.speed.and_then(one), ..Default::default() };
-        out.engines = self.engines.and_then(all).map(|v| {
-            let mut sum = Engines::new();
-            for (name, v) in v {
-                if let Some((card, n, what)) = engine(&name) {
-                    sum.entry((card, n)).or_insert_with(|| (spaced(what), 0.0)).1 += v;
-                }
-            }
-            sum
-        });
-        let bytes = |c: Option<PDH_HCOUNTER>| {
-            c.and_then(all).map(|v| {
-                let mut sum = HashMap::new();
-                for (name, v) in v {
-                    if let Some(c) = card(&name) {
-                        *sum.entry(c).or_insert(0) += v as u64;
-                    }
-                }
-                sum
-            })
-        };
-        (out.dedicated, out.shared) = (bytes(self.dedicated), bytes(self.shared));
-        out
+        self.counter
     }
 }
-impl Drop for Counters {
+impl Drop for Counter {
     fn drop(&mut self) {
         unsafe { PdhCloseQuery(self.query) };
     }
+}
+fn engines(c: PDH_HCOUNTER) -> Option<Engines> {
+    let mut sum = Engines::new();
+    for (name, v) in all(c)? {
+        if let Some((card, n, what)) = engine(&name) {
+            sum.entry((card, n)).or_insert_with(|| (spaced(what), 0.0)).1 += v;
+        }
+    }
+    Some(sum)
 }
 /// PDH_FMT_NOCAP100
 const NOCAP100: u32 = 0x8000;

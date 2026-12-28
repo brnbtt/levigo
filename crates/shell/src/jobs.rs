@@ -277,7 +277,7 @@ pub fn stats(link: &Link) -> (Sender<StatsAsk>, Arc<Mutex<History>>) {
             next = if late || now - next > SECOND / 2 { now + SECOND } else { next + SECOND };
             match &mut perf {
                 Some(p) if !late => {
-                    let d = p.sample();
+                    let d = p.sample(watched);
                     history::lock(&kept).add(d, now);
                     if watched {
                         link.send(Msg::Perf);

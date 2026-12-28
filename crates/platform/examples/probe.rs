@@ -164,7 +164,7 @@ fn main() {
                 let mut s = perf::Sampler::new();
                 for _ in 0..3 {
                     let t = Instant::now();
-                    let d = s.sample();
+                    let d = s.sample(true);
                     println!("{d:#?}\nin {:?}", t.elapsed());
                     wait(1000);
                 }
