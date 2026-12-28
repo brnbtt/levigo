@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.6
+
+### New
+
+- The performance panel opens at once, with the last minute already in every graph, on all its pages. Time in which nothing was measured, such as sleep, is left open in the lines.
+
+### Better
+
+- The graphs for network and drives have scales with round ends, and say which line is which. The names of graphics cards are no longer cut off, and the memory of a card tells how much is in use.
+- Music on the bar takes about a third less of the processor.
+- At sign-in the bar no longer waits for the task scheduler or for a taskbar that is not there yet.
+
+### Fixed
+
+- An app that reports a download at 0 %, such as Spotify, looked as if it was loading something. Progress is now shown as the Windows taskbar shows it.
+
 ## 2026.12.5
 
 ### New

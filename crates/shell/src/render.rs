@@ -362,17 +362,17 @@ fn measure(st: &mut State) {
     let engines = |a: f32, b: f32| [("3D", a), ("Copy", b), ("Video Encode", 0.0), ("Video Decode", b * 2.0)].map(|e| (e.0.to_string(), e.1)).to_vec();
     let mut d = Detail {
         cpu: Cpu {
-            name: "Processor with a long name, 24 cores".into(),
-            mhz: Some(5091),
-            base_mhz: Some(3200),
+            name: "Processor with a long name, 12 cores".into(),
+            mhz: Some(4400),
+            base_mhz: Some(3600),
             sockets: 1,
-            cores: 24,
-            cache: [2_228_224, 32 << 20, 36 << 20],
+            cores: 12,
+            cache: [768 << 10, 12 << 20, 48 << 20],
             virtualization: Some(true),
-            processes: 444,
-            threads: 7521,
-            handles: 202_722,
-            uptime: 197_638,
+            processes: 250,
+            threads: 3600,
+            handles: 120_500,
+            uptime: 97_325,
             ..Default::default()
         },
         memory: Memory {
@@ -383,13 +383,13 @@ fn measure(st: &mut State) {
             cached: 6 * GB,
             paged: GB,
             nonpaged: GB,
-            modules: Some(Modules { speed: Some(3200), used: 2, slots: 4 }),
-            reserved: Some(240 << 20),
+            modules: Some(Modules { speed: Some(6000), used: 2, slots: 2 }),
+            reserved: Some(100 << 20),
         },
-        drives: vec![Drive { letters: "C:".into(), model: "Drive 970".into(), kind: "SSD (NVMe)".into(), response: Some(0.3), capacity: Some(1863 * GB), ..Default::default() }],
+        drives: vec![Drive { letters: "C:".into(), model: "Example Drive".into(), kind: "SSD (NVMe)".into(), response: Some(0.3), capacity: Some(1000 * GB), ..Default::default() }],
         net: Some(Link {
             name: "Ethernet".into(),
-            adapter: "Ethernet Controller I225-V".into(),
+            adapter: "Example Ethernet Adapter".into(),
             speed: Some(1_000_000_000),
             v4: Some("192.0.2.10".into()),
             v6: Some("2001:db8:f50e:6f4d:2741:f195:d2c9:1bc7".into()),
@@ -397,22 +397,22 @@ fn measure(st: &mut State) {
         }),
         gpus: vec![
             Gpu {
-                name: "Built-in Graphics 770".into(),
+                name: "Built-in Graphics".into(),
                 dedicated: 128 << 20,
                 shared: 16 * GB,
                 dedicated_used: Some(0),
                 shared_used: Some(GB / 2),
-                driver: Some("32.0.101.7085".into()),
+                driver: Some("31.0.20.1000".into()),
                 ..Default::default()
             },
             Gpu {
-                name: "Graphics Card 4080 SUPER".into(),
-                dedicated: 16 * GB,
+                name: "Example Graphics Card".into(),
+                dedicated: 12 * GB,
                 shared: 16 * GB,
                 dedicated_used: Some(4 * GB),
                 shared_used: Some(GB / 8),
                 temperature: Some(41.8),
-                driver: Some("32.0.16.2147".into()),
+                driver: Some("31.0.10.1000".into()),
                 ..Default::default()
             },
         ],
@@ -420,8 +420,8 @@ fn measure(st: &mut State) {
     let (mut kept, start) = (crate::history::History::default(), Instant::now());
     for i in 0..60 {
         let wave = |k: f32| (0.5 + 0.5 * (i as f32 * k).sin()) * 0.6;
-        d.cpu.each = (0..32).map(|n| wave(0.2 + n as f32 * 0.07) * if n % 3 == 0 { 1.2 } else { 0.4 }).collect();
-        d.cpu.load = d.cpu.each.iter().sum::<f32>() / 32.0;
+        d.cpu.each = (0..24).map(|n| wave(0.2 + n as f32 * 0.07) * if n % 3 == 0 { 1.2 } else { 0.4 }).collect();
+        d.cpu.load = d.cpu.each.iter().sum::<f32>() / 24.0;
         d.memory.used = 18 * GB + (wave(0.1) * GB as f32) as u64;
         (d.drives[0].busy, d.drives[0].read, d.drives[0].write) = (wave(0.7) * 0.3, wave(0.4) as f64 * 9e6, wave(0.9) as f64 * 4e6);
         if let Some(n) = &mut d.net {

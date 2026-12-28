@@ -206,7 +206,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 3. If both die, the next start (or `levigo --restore`) finds the file.
 4. At sign-in a task starts this program, often before Explorer (`platform/signin.rs`). Then the note is written and the bit in `StuckRects3` set that makes a taskbar hide by itself, so Explorer makes
    it outside the screen. A second and a half after it has come the registry says what it said before: without this program, the next sign-in begins with the usual taskbar. Until Explorer is there
-   nobody asks it for anything, and there is no `Shell_TrayWnd` of ours, which it would take for a taskbar that is already running. `signin.log` says how long each step took.
+   nobody asks it for anything, and there is no `Shell_TrayWnd` of ours, which it would take for a taskbar that is already running. `signin.log` says how long each step took, and names the parts of our own start that took 50 ms or more (`signin::step`).
 5. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
